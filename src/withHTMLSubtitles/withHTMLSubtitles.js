@@ -158,11 +158,14 @@ function withHTMLSubtitles(Video) {
         }
         function onVideoLeavePage() {
             subtitlesElement.style.display = 'none';
+            if (usingASSRenderer && videoElement.webkitDisplayingFullscreen !== true) {
+                return;
+            }
+
             if (createNativeTrack() || !usingASSRenderer || selectedTrackId === null || selectedSubtitleText === null) {
                 return;
             }
 
-            // Native video cannot display the page's styled ASS overlay.
             var requestId = selectionRequestId;
             var text = selectedSubtitleText;
             Promise.resolve()
@@ -170,7 +173,7 @@ function withHTMLSubtitles(Video) {
                     return subtitlesParser.parse(subtitlesConverter.convertASS(text));
                 })
                 .then(function(cues) {
-                    if (requestId === selectionRequestId && usingASSRenderer && isVideoOutsidePage() && nativeTextTrack === null) {
+                    if (requestId === selectionRequestId && usingASSRenderer && videoElement.webkitDisplayingFullscreen === true && nativeTextTrack === null) {
                         nativeASSCues = cues;
                         createNativeTrack();
                     }
@@ -636,7 +639,7 @@ function withHTMLSubtitles(Video) {
         function loadPlainSubtitles(track, text, isASS, currentRequestId) {
             usingASSRenderer = false;
             setASSSubtitlesStylingActive(false);
-            subtitlesElement.style.display = '';
+            subtitlesElement.style.display = isVideoOutsidePage() ? 'none' : '';
 
             return Promise.resolve()
                 .then(function() {
