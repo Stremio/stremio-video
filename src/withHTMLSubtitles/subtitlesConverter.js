@@ -1,5 +1,3 @@
-var updateASSDrawing = require('./assDrawing');
-
 // from: https://github.com/silviapfeiffer/silviapfeiffer.github.io/blob/master/index.html#L150-L216
 
 function srt2webvtt(data) {
@@ -96,7 +94,11 @@ function convertASSText(value) {
     var drawing = false;
     var text = value.split(/(\{[^}]*\})/).reduce(function(result, part) {
         if (part.startsWith('{') && part.endsWith('}')) {
-            drawing = updateASSDrawing(part, drawing);
+            var drawingMode;
+            var drawingPattern = /\\p(\d+)/ig;
+            while ((drawingMode = drawingPattern.exec(part)) !== null) {
+                drawing = parseInt(drawingMode[1], 10) > 0;
+            }
             return result;
         }
 
