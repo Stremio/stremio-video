@@ -131,7 +131,9 @@ function withHTMLSubtitles(Video) {
                     var end = (cue.endTime + delayMs) / 1000;
                     if (start < 0) start = 0;
                     if (end <= start) return;
-                    nativeTextTrack.addCue(new VTTCue(start, end, cue.text));
+                    var vttCue = new VTTCue(start, end, cue.text);
+                    if (cue.top) vttCue.line = 0;
+                    nativeTextTrack.addCue(vttCue);
                 });
             });
             nativeTextTrack.mode = 'showing';

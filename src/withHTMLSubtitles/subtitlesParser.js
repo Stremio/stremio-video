@@ -1,9 +1,11 @@
 var VTTJS = require('vtt.js');
 var binarySearchUpperBound = require('./binarySearchUpperBound');
+var updateASSDrawing = require('./assDrawing');
 
 var CRITICAL_ERROR_CODE = 0;
-var ASS_TAGS_PATTERN = /\{\\[^}\n]*\}/g;
-var ASS_STYLE_PATTERN = /\\([ib])(\d+)/g;
+var ASS_TAGS_PATTERN = /(\{\\[^}\n]*\})/;
+var ASS_STYLE_PATTERN = /\\(?:([ib])(\d+)|r)/g;
+var HTML_STYLE_PATTERN = /<\/?[ib][.\s>]/;
 
 // Turns an ASS override block like {\an8\i1} into the <i>/<b> tags vtt.js renders.
 // vtt.js only closes the innermost open tag, so on any change close both and
@@ -14,6 +16,13 @@ function assTagsToHTML(tags, style) {
     var match;
     ASS_STYLE_PATTERN.lastIndex = 0;
     while ((match = ASS_STYLE_PATTERN.exec(tags)) !== null) {
+        if (!match[1]) {
+            // \r and \rStyleName reset to plain text.
+            italic = false;
+            bold = false;
+            continue;
+        }
+
         var value = parseInt(match[2], 10);
         if (match[1] === 'i') {
             italic = value !== 0;
@@ -34,6 +43,39 @@ function assTagsToHTML(tags, style) {
     return html;
 }
 
+// Removes ASS override blocks from a cue and reports whether it asked to be
+// shown at the top (\an7 to \an9). Cues without any block are left as they are.
+function convertASSTags(text) {
+    var parts = text.split(ASS_TAGS_PATTERN);
+    if (parts.length === 1) {
+        return { text: text, top: false };
+    }
+
+    // Leave \i and \b alone when the cue has its own <i> or <b> markup, since
+    // the tags added here would not nest with it.
+    var convertStyle = !HTML_STYLE_PATTERN.test(text);
+    var style = { italic: false, bold: false };
+    var drawing = false;
+    var top = false;
+    var result = parts.reduce(function(result, part, index) {
+        if (index % 2 === 0) {
+            return drawing ? result : result + part;
+        }
+
+        top = top || /\\an[789](?![0-9])/.test(part);
+        drawing = updateASSDrawing(part, drawing);
+        return convertStyle ? result + assTagsToHTML(part, style) : result;
+    }, '');
+
+    return {
+        // \N is a hard line break. \n is a soft one, which wraps like a space.
+        text: result
+            .replace(/\\N/g, '\n')
+            .replace(/\\[nh]/g, ' '),
+        top: top
+    };
+}
+
 function parse(text) {
     return new Promise(function(resolve, reject) {
         var parser = new VTTJS.WebVTT.Parser(window, VTTJS.WebVTT.StringDecoder());
@@ -42,16 +84,8 @@ function parse(text) {
         var cuesByTime = {};
 
         parser.oncue = function(c) {
-            var top = false;
-            var style = { italic: false, bold: false };
-            var text = c.text
-                .replace(ASS_TAGS_PATTERN, function(tags) {
-                    top = top || /\\an[789](?![0-9])/.test(tags);
-                    return assTagsToHTML(tags, style);
-                })
-                .replace(/\\[Nn]/g, '\n')
-                .replace(/\\h/g, ' ')
-                .trim();
+            var converted = convertASSTags(c.text);
+            var text = converted.text.trim();
             if (text.replace(/<\/?[ib]>/g, '').trim().length === 0) {
                 return;
             }
@@ -60,7 +94,7 @@ function parse(text) {
                 startTime: (c.startTime * 1000) | 0,
                 endTime: (c.endTime * 1000) | 0,
                 text: text,
-                top: top
+                top: converted.top
             };
             cues.push(cue);
             cuesByTime[cue.startTime] = cuesByTime[cue.startTime] || [];
