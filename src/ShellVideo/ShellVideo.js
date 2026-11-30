@@ -332,7 +332,7 @@ function ShellVideo(options) {
         if (args.error) onError(args.error);
         else if (!args.reason || args.reason === 'eof' || args.reason === 'other') {
             if (!isKnownEarlyEof()) onEnded();
-        } else if (args.reason === 'stop' && props.loaded) {
+        } else if (args.reason === 'stop' && videoReadyEventsSupported && props.loaded) {
             onEnded();
         }
     });
@@ -344,6 +344,7 @@ function ShellVideo(options) {
         if (!args.ready) {
             if (activeVideoReadyLoadId === null || args.loadId > activeVideoReadyLoadId) {
                 activeVideoReadyLoadId = args.loadId;
+                props.loaded = false;
             }
         } else if (args.loadId === activeVideoReadyLoadId && !props.loaded) {
             props.loaded = true;
