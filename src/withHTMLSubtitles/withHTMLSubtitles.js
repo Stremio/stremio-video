@@ -91,6 +91,8 @@ function withHTMLSubtitles(Video) {
         subtitlesElement.style.position = 'absolute';
         subtitlesElement.style.right = '0';
         subtitlesElement.style.bottom = '0';
+        subtitlesElement.style.top = '0';
+        subtitlesElement.style.pointerEvents = 'none';
         subtitlesElement.style.left = '0';
         subtitlesElement.style.zIndex = '1';
         subtitlesElement.style.textAlign = 'center';
@@ -100,11 +102,13 @@ function withHTMLSubtitles(Video) {
 
         var videoElement = containerElement.querySelector('video');
         var nativeTextTrack = null;
+        var nativeASSCues = null;
         var syntheticNativeTextTracks = [];
 
         function createNativeTrack() {
             removeNativeTrack();
-            if (cuesByTime === null || selectedTrackId === null) return false;
+            var nativeCues = cuesByTime || nativeASSCues;
+            if (nativeCues === null || selectedTrackId === null) return false;
             var selectedTrack = tracks.find(function(track) { return track.id === selectedTrackId; });
             if (!selectedTrack) return false;
             var delayMs = delay || 0;
@@ -122,14 +126,16 @@ function withHTMLSubtitles(Video) {
                     nativeTextTrack.removeCue(cue);
                 });
             }
-            cuesByTime.times.forEach(function(time) {
-                cuesByTime[time].forEach(function(cue) {
+            nativeCues.times.forEach(function(time) {
+                nativeCues[time].forEach(function(cue) {
                     if (cue.startTime !== time) return;
                     var start = (cue.startTime + delayMs) / 1000;
                     var end = (cue.endTime + delayMs) / 1000;
                     if (start < 0) start = 0;
                     if (end <= start) return;
-                    nativeTextTrack.addCue(new VTTCue(start, end, cue.text));
+                    var vttCue = new VTTCue(start, end, cue.text);
+                    if (cue.top) vttCue.line = 0;
+                    nativeTextTrack.addCue(vttCue);
                 });
             });
             nativeTextTrack.mode = 'showing';
@@ -155,8 +161,30 @@ function withHTMLSubtitles(Video) {
             return !!videoElement && (videoElement.webkitDisplayingFullscreen === true || document.pictureInPictureElement === videoElement);
         }
         function onVideoLeavePage() {
-            createNativeTrack();
             subtitlesElement.style.display = 'none';
+            if (usingASSRenderer && videoElement.webkitDisplayingFullscreen !== true) {
+                return;
+            }
+
+            if (createNativeTrack() || !usingASSRenderer || selectedTrackId === null || selectedSubtitleText === null) {
+                return;
+            }
+
+            var requestId = selectionRequestId;
+            var text = selectedSubtitleText;
+            Promise.resolve()
+                .then(function() {
+                    return subtitlesParser.parse(subtitlesConverter.convertASS(text));
+                })
+                .then(function(cues) {
+                    if (requestId === selectionRequestId && usingASSRenderer && videoElement.webkitDisplayingFullscreen === true && nativeTextTrack === null) {
+                        nativeASSCues = cues;
+                        createNativeTrack();
+                    }
+                })
+                .catch(function(error) {
+                    console.warn('Failed to convert ASS subtitles for native playback', error);
+                });
         }
         function onVideoReturnToPage() {
             removeNativeTrack();
@@ -310,6 +338,18 @@ function withHTMLSubtitles(Video) {
 
             subtitlesElement.style.bottom = getEffectiveSubtitlesOffset(offset) + '%';
             subtitlesElement.style.opacity = opacity;
+            var topCuesElement = document.createElement('div');
+            topCuesElement.style.position = 'absolute';
+            topCuesElement.style.top = '3%';
+            topCuesElement.style.right = '0';
+            topCuesElement.style.left = '0';
+            var bottomCuesElement = document.createElement('div');
+            bottomCuesElement.style.position = 'absolute';
+            bottomCuesElement.style.bottom = '0';
+            bottomCuesElement.style.right = '0';
+            bottomCuesElement.style.left = '0';
+            subtitlesElement.appendChild(topCuesElement);
+            subtitlesElement.appendChild(bottomCuesElement);
             subtitlesRenderer.render(cuesByTime, timeIndex).forEach(function(cueNode) {
                 cueNode.style.display = 'inline-block';
                 cueNode.style.padding = '0.2em';
@@ -320,8 +360,9 @@ function withHTMLSubtitles(Video) {
                 cueNode.style.backgroundColor = backgroundColor;
                 cueNode.style.fontWeight = bold ? 'bold' : 'normal';
                 cueNode.style.textShadow = '-0.15rem -0.15rem 0.15rem ' + outlineColor + ', 0px -0.15rem 0.15rem ' + outlineColor + ', 0.15rem -0.15rem 0.15rem ' + outlineColor + ', -0.15rem 0px 0.15rem ' + outlineColor + ', 0.15rem 0px 0.15rem ' + outlineColor + ', -0.15rem 0.15rem 0.15rem ' + outlineColor + ', 0px 0.15rem 0.15rem ' + outlineColor + ', 0.15rem 0.15rem 0.15rem ' + outlineColor;
-                subtitlesElement.appendChild(cueNode);
-                subtitlesElement.appendChild(document.createElement('br'));
+                var cuesElement = cueNode.subtitlesTop ? topCuesElement : bottomCuesElement;
+                cuesElement.appendChild(cueNode);
+                cuesElement.appendChild(document.createElement('br'));
             });
         }
         function setPreview() {
@@ -615,7 +656,7 @@ function withHTMLSubtitles(Video) {
         function loadPlainSubtitles(track, text, isASS, currentRequestId) {
             usingASSRenderer = false;
             setASSSubtitlesStylingActive(false);
-            subtitlesElement.style.display = '';
+            subtitlesElement.style.display = isVideoOutsidePage() ? 'none' : '';
 
             return Promise.resolve()
                 .then(function() {
@@ -816,6 +857,9 @@ function withHTMLSubtitles(Video) {
             assRenderer.setDelay(delay);
             assRenderer.setOpacity(opacity);
             startRenderLoop();
+            if (isVideoOutsidePage()) {
+                onVideoLeavePage();
+            }
 
             return assRenderer.load(track, text)
                 .then(function(loadedTrack) {
@@ -1160,6 +1204,7 @@ function withHTMLSubtitles(Video) {
                     }
                     var currentRequestId = ++selectionRequestId;
                     removeNativeTrack();
+                    nativeASSCues = null;
                     cuesByTime = null;
                     selectedTrackId = null;
                     selectedSubtitleText = null;
@@ -1438,6 +1483,7 @@ function withHTMLSubtitles(Video) {
                     abandonedNativeAssTitles = [];
                     removingNativeAssTrackIds = [];
                     removeNativeTrack();
+                    nativeASSCues = null;
                     stopRenderLoop();
                     lastTimeIndex = null;
                     cuesByTime = null;

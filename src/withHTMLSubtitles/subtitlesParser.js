@@ -2,6 +2,7 @@ var VTTJS = require('vtt.js');
 var binarySearchUpperBound = require('./binarySearchUpperBound');
 
 var CRITICAL_ERROR_CODE = 0;
+var ASS_TAGS_PATTERN = /\{\\[^}\n]*\}/g;
 
 function parse(text) {
     return new Promise(function(resolve, reject) {
@@ -11,10 +12,17 @@ function parse(text) {
         var cuesByTime = {};
 
         parser.oncue = function(c) {
+            var tags = (c.text.match(ASS_TAGS_PATTERN) || []).join('');
+            var text = c.text.replace(ASS_TAGS_PATTERN, '').trim();
+            if (text.length === 0) {
+                return;
+            }
+
             var cue = {
                 startTime: (c.startTime * 1000) | 0,
                 endTime: (c.endTime * 1000) | 0,
-                text: c.text
+                text: text,
+                top: /\\an[789]/.test(tags)
             };
             cues.push(cue);
             cuesByTime[cue.startTime] = cuesByTime[cue.startTime] || [];

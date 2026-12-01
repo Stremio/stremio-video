@@ -33,6 +33,7 @@ var stremioToMPVProps = {
     'assSubtitlesStylingActive': null,
     'hdrInfo': null,
     'videoScale': null,
+    'mediaTitle': null,
 };
 
 function parseVersion(version) {
@@ -343,6 +344,8 @@ function ShellVideo(options) {
         if (args.error) onError(args.error);
         else if (!args.reason || args.reason === 'eof' || args.reason === 'other') {
             if (!isKnownEarlyEof()) onEnded();
+        } else if (args.reason === 'stop' && videoReadyEventsSupported && props.loaded) {
+            onEnded();
         }
     });
     ipc.on('mpv-event-video-ready', function(args) {
@@ -353,6 +356,7 @@ function ShellVideo(options) {
         if (!args.ready) {
             if (activeVideoReadyLoadId === null || args.loadId > activeVideoReadyLoadId) {
                 activeVideoReadyLoadId = args.loadId;
+                props.loaded = false;
             }
         } else if (args.loadId === activeVideoReadyLoadId && !props.loaded) {
             props.loaded = true;
@@ -364,6 +368,7 @@ function ShellVideo(options) {
     function getProp(propName) {
         if (propName === 'hdrInfo') return props.hdrInfo || null;
         if (propName === 'videoScale') return props.videoScale || 'contain';
+        if (propName === 'mediaTitle') return props.mediaTitle || null;
         if (propName === 'assSubtitlesStylingActive') return props.assSubtitlesStylingActive === true;
         if (propName === 'subtitlesSize' && typeof props.subtitlesSize === 'number') return props.subtitlesSize;
         if (propName === 'subtitlesOffset' && typeof props.subtitlesOffset === 'number') return props.subtitlesOffset;
@@ -537,6 +542,12 @@ function ShellVideo(options) {
 
                 break;
             }
+            case 'mediaTitle': {
+                props.mediaTitle = typeof propValue === 'string' && propValue.length > 0 ? propValue : null;
+                ipc.send('mpv-set-prop', ['force-media-title', props.mediaTitle || '']);
+                onPropChanged('mediaTitle');
+                break;
+            }
             default: {
                 // eslint-disable-next-line no-console
                 console.log('Unhandled setProp for', propName);
@@ -546,9 +557,11 @@ function ShellVideo(options) {
     function command(commandName, commandArgs) {
         switch (commandName) {
             case 'load': {
+                var pendingMediaTitle = props.mediaTitle || null;
                 command('unload');
                 if (commandArgs && commandArgs.stream && typeof commandArgs.stream.url === 'string') {
                     var generation = loadGeneration;
+                    props.mediaTitle = pendingMediaTitle || (typeof commandArgs.mediaTitle === 'string' && commandArgs.mediaTitle.length > 0 ? commandArgs.mediaTitle : null);
                     waitForMPVVersion.then(function (mpvVersion) {
                         if (generation !== loadGeneration) return;
                         stream = commandArgs.stream;
@@ -584,6 +597,8 @@ function ShellVideo(options) {
                         ipc.send('mpv-set-prop', ['osc', separateWindow]);
                         ipc.send('mpv-set-prop', ['input-default-bindings', separateWindow]);
                         ipc.send('mpv-set-prop', ['input-vo-keyboard', separateWindow]);
+
+                        ipc.send('mpv-set-prop', ['force-media-title', props.mediaTitle || '']);
 
                         var startAt = Math.floor(parseInt(commandArgs.time, 10) / 1000) || 0;
                         if (startAt !== 0) {
@@ -653,6 +668,7 @@ function ShellVideo(options) {
                     ipc.send('mpv-set-prop', ['audio-delay', 0]);
                     onPropChanged('audioDelay');
                 }
+                ipc.send('mpv-set-prop', ['force-media-title', '']);
                 ipc.send('mpv-set-prop', ['keepaspect', true]);
                 ipc.send('mpv-set-prop', ['panscan', 0.0]);
                 ipc.send('mpv-set-prop', ['sub-ass-force-margins', false]);
