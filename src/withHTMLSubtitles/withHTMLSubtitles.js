@@ -300,6 +300,28 @@ function withHTMLSubtitles(Video) {
                 rafId = null;
             }
         }
+        function createPositionedCuesElement(linePercentage) {
+            var layer = document.createElement('div');
+            layer.style.position = 'absolute';
+            layer.style.top = '0';
+            layer.style.right = '0';
+            layer.style.bottom = '0';
+            layer.style.left = '0';
+            layer.style.display = 'flex';
+            layer.style.flexDirection = 'column';
+
+            var spacer = document.createElement('div');
+            spacer.style.height = linePercentage + '%';
+            layer.appendChild(spacer);
+
+            var cuesElement = document.createElement('div');
+            cuesElement.style.flexShrink = '0';
+            cuesElement.style.display = 'flex';
+            cuesElement.style.alignItems = 'flex-end';
+            layer.appendChild(cuesElement);
+            subtitlesElement.appendChild(layer);
+            return cuesElement;
+        }
         function renderSubtitles() {
             var time = getCurrentTime();
 
@@ -350,6 +372,7 @@ function withHTMLSubtitles(Video) {
             bottomCuesElement.style.left = '0';
             subtitlesElement.appendChild(topCuesElement);
             subtitlesElement.appendChild(bottomCuesElement);
+            var positionedCuesElements = new Map();
             subtitlesRenderer.render(cuesByTime, timeIndex).forEach(function(cueNode) {
                 cueNode.style.display = 'inline-block';
                 cueNode.style.padding = '0.2em';
@@ -361,6 +384,31 @@ function withHTMLSubtitles(Video) {
                 cueNode.style.fontWeight = bold ? 'bold' : 'normal';
                 cueNode.style.textShadow = '-0.15rem -0.15rem 0.15rem ' + outlineColor + ', 0px -0.15rem 0.15rem ' + outlineColor + ', 0.15rem -0.15rem 0.15rem ' + outlineColor + ', -0.15rem 0px 0.15rem ' + outlineColor + ', 0.15rem 0px 0.15rem ' + outlineColor + ', -0.15rem 0.15rem 0.15rem ' + outlineColor + ', 0px 0.15rem 0.15rem ' + outlineColor + ', 0.15rem 0.15rem 0.15rem ' + outlineColor;
                 var cuesElement = cueNode.subtitlesTop ? topCuesElement : bottomCuesElement;
+                var position = cueNode.subtitlesLinePosition;
+                if (position !== null) {
+                    if (!positionedCuesElements.has(position.line)) {
+                        positionedCuesElements.set(position.line, {
+                            row: createPositionedCuesElement(position.line),
+                            lanes: new Map()
+                        });
+                    }
+                    var positionedCues = positionedCuesElements.get(position.line);
+                    var align = position.align;
+                    if (!positionedCues.lanes.has(align)) {
+                        var lane = document.createElement('div');
+                        lane.style.flex = '1';
+                        lane.style.minWidth = '0';
+                        lane.style.overflowWrap = 'break-word';
+                        lane.style.textAlign = align === 'middle' ? 'center' : align;
+                        lane.style.order = align === 'left' || align === 'start' ? '-1' :
+                            align === 'right' || align === 'end' ? '1' : '0';
+                        positionedCues.row.appendChild(lane);
+                        positionedCues.lanes.set(align, lane);
+                    }
+                    cuesElement = positionedCues.lanes.get(align);
+                    cueNode.style.boxSizing = 'border-box';
+                    cueNode.style.maxWidth = '100%';
+                }
                 cuesElement.appendChild(cueNode);
                 cuesElement.appendChild(document.createElement('br'));
             });
