@@ -4,7 +4,7 @@ Abstraction layer on top of different media players
 
 ## Development
 
-Run `npm test` and `npm run lint`.
+Run `node --test` and `npm run lint`.
 
 ### Samsung embedded subtitles
 
