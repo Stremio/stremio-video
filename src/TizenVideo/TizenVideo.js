@@ -4,6 +4,7 @@ var deepFreeze = require('deep-freeze');
 var Color = require('color');
 var ERROR = require('../error');
 var getTracksData = require('../tracksData');
+var mapTextTracks = require('./mapTextTracks');
 
 var SSA_DESCRIPTORS_REGEX = /^\{(\\an[1-8])+\}/i;
 
@@ -158,12 +159,17 @@ function TizenVideo(options) {
     };
 
     var gotTraktData = false;
-    var tracksData = { audio: [], subs: [] };
+    var tracksData = { audio: [], subs: [], all: [] };
+    var tizenVersion = false;
 
-    function retrieveExtendedTracks() {
+    function retrieveExtendedTracks(streamingServerURL) {
         if (!gotTraktData && stream !== null) {
             gotTraktData = true;
-            getTracksData(stream.url, function(resp) {
+            var activeStream = stream;
+            getTracksData(activeStream.url, function(resp) {
+                if (stream !== activeStream) {
+                    return;
+                }
                 if (resp) {
                     tracksData = resp;
                 }
@@ -173,7 +179,7 @@ function TizenVideo(options) {
                 if (((tracksData || {}).audio || []).length) {
                     onPropChanged('audioTracks');
                 }
-            });
+            }, streamingServerURL);
         }
     }
 
@@ -229,6 +235,7 @@ function TizenVideo(options) {
                 }
 
                 var totalTrackInfo = AVPlay.getTotalTrackInfo();
+                var textTracksData = mapTextTracks(totalTrackInfo, tracksData, tizenVersion);
                 var textTracks = [];
 
                 for (var i = 0; i < totalTrackInfo.length; i++) {
@@ -243,9 +250,7 @@ function TizenVideo(options) {
                         var textTrackLabel = null;
                         var textTrackNumber = null;
                         if (((tracksData || {}).subs || []).length) {
-                            var extendedTrackData = tracksData.subs.find(function(el) {
-                                return (el || {}).id-1 === textTrack.index;
-                            });
+                            var extendedTrackData = textTracksData[textTrack.index];
                             if (extendedTrackData) {
                                 textTrackLang = extendedTrackData.lang || 'eng';
                                 textTrackLabel = extendedTrackData.label || null;
@@ -625,23 +630,18 @@ function TizenVideo(options) {
         switch (commandName) {
             case 'load': {
                 if (commandArgs && commandArgs.stream && typeof commandArgs.stream.url === 'string') {
+                    gotTraktData = false;
+                    tracksData = { audio: [], subs: [], all: [] };
                     stream = commandArgs.stream;
 
-                    if (stream !== commandArgs.stream) {
-                        return;
-                    }
                     onPropChanged('buffering');
 
-                    var tizenVersion = false;
+                    tizenVersion = false;
 
                     var TIZEN_MATCHES = navigator.userAgent.match(/Tizen (\d+\.\d+)/i);
 
                     if (TIZEN_MATCHES && TIZEN_MATCHES[1]) {
                         tizenVersion = parseFloat(TIZEN_MATCHES[1]);
-                    }
-
-                    if (!tizenVersion || tizenVersion >= 6) {
-                        retrieveExtendedTracks();
                     }
 
                     AVPlay.open(stream.url);
@@ -650,6 +650,9 @@ function TizenVideo(options) {
                     AVPlay.seekTo(commandArgs.time !== null && isFinite(commandArgs.time) ? parseInt(commandArgs.time, 10) : 0);
 
                     function onPrepareSuccess() {
+                        if (stream !== commandArgs.stream) {
+                            return;
+                        }
                         onPropChanged('duration');
                         AVPlay.play();
 
@@ -663,9 +666,15 @@ function TizenVideo(options) {
                         onPropChanged('selectedSubtitlesTrackId');
                         onPropChanged('audioTracks');
                         onPropChanged('selectedAudioTrackId');
+                        if (!tizenVersion || tizenVersion >= 6) {
+                            retrieveExtendedTracks(commandArgs.streamingServerURL);
+                        }
                     }
 
                     function onPrepareError(error) {
+                        if (stream !== commandArgs.stream) {
+                            return;
+                        }
                         if (retries < maxRetries) {
                             retries++;
                             try {
@@ -692,6 +701,8 @@ function TizenVideo(options) {
             }
             case 'unload': {
                 stream = null;
+                gotTraktData = false;
+                tracksData = { audio: [], subs: [], all: [] };
                 AVPlay.stop();
                 isLoaded = false;
                 onPropChanged('loaded');
