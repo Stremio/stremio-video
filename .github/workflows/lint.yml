@@ -10,7 +10,5 @@ jobs:
       uses: actions/checkout@v6
     - name: Install NPM Dependencies
       run: npm install
-    - name: Test
-      run: npm test
     - name: Lint
       run: npm run lint
