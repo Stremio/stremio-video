@@ -6,6 +6,13 @@ var ERROR = require('../error');
 var getTracksData = require('../tracksData');
 
 var SSA_DESCRIPTORS_REGEX = /^\{(\\an[1-8])+\}/i;
+var UNSUPPORTED_CODECS = ['DTS', 'TRUEHD', 'HDMV/PGS', 'VOBSUB'];
+
+function supportedTracks(tracks) {
+    return tracks.filter(function(el) {
+        return !UNSUPPORTED_CODECS.includes((el || {}).codec);
+    });
+}
 
 function TizenVideo(options) {
     options = options || {};
@@ -230,6 +237,7 @@ function TizenVideo(options) {
 
                 var totalTrackInfo = AVPlay.getTotalTrackInfo();
                 var textTracks = [];
+                var subsTracks = supportedTracks((tracksData || {}).subs || []);
 
                 for (var i = 0; i < totalTrackInfo.length; i++) {
                     if (totalTrackInfo[i].type === 'TEXT') {
@@ -242,15 +250,11 @@ function TizenVideo(options) {
                         var textTrackLang = typeof extra.track_lang === 'string' && extra.track_lang.length > 0 ? extra.track_lang.trim() : null;
                         var textTrackLabel = null;
                         var textTrackNumber = null;
-                        if (((tracksData || {}).subs || []).length) {
-                            var extendedTrackData = tracksData.subs.find(function(el) {
-                                return (el || {}).id-1 === textTrack.index;
-                            });
-                            if (extendedTrackData) {
-                                textTrackLang = extendedTrackData.lang || 'eng';
-                                textTrackLabel = extendedTrackData.label || null;
-                                textTrackNumber = extendedTrackData.id;
-                            }
+                        var extendedTrackData = subsTracks[textTracks.length];
+                        if (extendedTrackData) {
+                            textTrackLang = extendedTrackData.lang || 'eng';
+                            textTrackLabel = extendedTrackData.label || null;
+                            textTrackNumber = extendedTrackData.id;
                         }
                         textTracks.push({
                             id: textTrackId,
@@ -334,6 +338,7 @@ function TizenVideo(options) {
 
                 var totalTrackInfo = AVPlay.getTotalTrackInfo();
                 var audioTracks = [];
+                var extendedAudioTracks = supportedTracks((tracksData || {}).audio || []);
 
                 for (var i = 0; i < totalTrackInfo.length; i++) {
                     if (totalTrackInfo[i].type === 'AUDIO') {
@@ -348,14 +353,10 @@ function TizenVideo(options) {
                         } catch(_e) {}
                         var audioTrackLang = typeof extra.language === 'string' && extra.language.length > 0 ? extra.language : null;
                         var audioTrackLabel = null;
-                        if (((tracksData || {}).audio || []).length) {
-                            var extendedTrackData = tracksData.audio.find(function(el) {
-                                return (el || {}).id-1 === audioTrack.index;
-                            });
-                            if (extendedTrackData) {
-                                audioTrackLang = extendedTrackData.lang || 'eng';
-                                audioTrackLabel = extendedTrackData.label || null;
-                            }
+                        var extendedTrackData = extendedAudioTracks[audioTracks.length];
+                        if (extendedTrackData) {
+                            audioTrackLang = extendedTrackData.lang || 'eng';
+                            audioTrackLabel = extendedTrackData.label || null;
                         }
                         audioTracks.push({
                             id: audioTrackId,
