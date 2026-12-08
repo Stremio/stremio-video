@@ -106,9 +106,21 @@ async function playerFor(source, native, version = '6.5', options = {}) {
 const video = { type: 'VIDEO', index: 0, extra: { fourCC: 'video/x-h264' } };
 const text = (index, extra = {}) => ({ type: 'TEXT', index, extra: { fourCC: 'text/plain', ...extra } });
 
-test('restores both BTM BR and BTM PT under the supplied Portuguese language without changing native IDs', async () => {
+test('restores all captured subtitle languages including four previously Unknown tracks and both Portuguese variants', async () => {
     const player = await playerFor(captured.source, captured.native);
     const tracks = player.read('subtitlesTracks');
+    assert.deepEqual(tracks.map((track) => track.lang), [
+        'en-US', 'en-US', 'spa', 'spa', 'fre', 'ita', 'ita',
+        'rus', 'rus', 'por', 'por', 'alb', 'ara', 'bul'
+    ]);
+    assert.deepEqual(tracks.slice(0, 4).map((track) => [
+        track.id, track._trackNumber, track.label
+    ]), [
+        ['EMBEDDED_9', 14, 'BTM'],
+        ['EMBEDDED_10', 15, 'BTM SDH'],
+        ['EMBEDDED_11', 17, 'BTM LA'],
+        ['EMBEDDED_12', 19, 'BTM ES']
+    ]);
     const brazil = tracks.find((track) => track.label === 'BTM BR');
     const portugal = tracks.find((track) => track.label === 'BTM PT');
     assert.equal(brazil?.lang, 'por');
