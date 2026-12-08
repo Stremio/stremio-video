@@ -6,11 +6,14 @@ var ERROR = require('../error');
 var getTracksData = require('../tracksData');
 
 var SSA_DESCRIPTORS_REGEX = /^\{(\\an[1-8])+\}/i;
-var UNSUPPORTED_CODECS = ['DTS', 'TRUEHD', 'HDMV/PGS', 'VOBSUB'];
+var UNSUPPORTED_CODECS = /^(DTS|TRUEHD|MLP|HDMV\/PGS|VOBSUB|DVBSUB)/;
 
-function supportedTracks(tracks) {
+function supportedTracks(tracks, nativeCount) {
+    if (tracks.length === nativeCount) {
+        return tracks;
+    }
     return tracks.filter(function(el) {
-        return !UNSUPPORTED_CODECS.includes((el || {}).codec);
+        return !UNSUPPORTED_CODECS.test((el || {}).codec || '');
     });
 }
 
@@ -237,7 +240,9 @@ function TizenVideo(options) {
 
                 var totalTrackInfo = AVPlay.getTotalTrackInfo();
                 var textTracks = [];
-                var subsTracks = supportedTracks((tracksData || {}).subs || []);
+                var subsTracks = supportedTracks((tracksData || {}).subs || [], totalTrackInfo.filter(function(el) {
+                    return el.type === 'TEXT';
+                }).length);
 
                 for (var i = 0; i < totalTrackInfo.length; i++) {
                     if (totalTrackInfo[i].type === 'TEXT') {
@@ -338,7 +343,9 @@ function TizenVideo(options) {
 
                 var totalTrackInfo = AVPlay.getTotalTrackInfo();
                 var audioTracks = [];
-                var extendedAudioTracks = supportedTracks((tracksData || {}).audio || []);
+                var extendedAudioTracks = supportedTracks((tracksData || {}).audio || [], totalTrackInfo.filter(function(el) {
+                    return el.type === 'AUDIO';
+                }).length);
 
                 for (var i = 0; i < totalTrackInfo.length; i++) {
                     if (totalTrackInfo[i].type === 'AUDIO') {
