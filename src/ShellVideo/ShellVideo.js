@@ -12,6 +12,7 @@ var stremioToMPVProps = {
     'paused': 'pause',
     'time': 'time-pos',
     'duration': 'duration',
+    'chapters': 'chapters',
     'buffering': 'buffering',
     'buffered': 'demuxer-cache-time',
     'volume': 'volume',
@@ -77,6 +78,10 @@ function ShellVideo(options) {
     ipc.send('mpv-observe-prop', 'metadata');
     ipc.send('mpv-observe-prop', 'video-params'); // video width/height
     ipc.send('mpv-observe-prop', 'track-list');
+    if (ipc.capabilities && ipc.capabilities.embeddedChapters) {
+        ipc.send('mpv-observe-prop', 'chapter-list');
+        ipc.send('mpv-observe-prop', 'seekable');
+    }
 
     ipc.send('mpv-observe-prop', 'paused-for-cache');
     ipc.send('mpv-observe-prop', 'cache-buffering-state');
@@ -172,8 +177,24 @@ function ShellVideo(options) {
         }
     }
 
+    function updateChapterAvailability() {
+        var duration = props.duration;
+        updateDuration();
+        if (props.duration !== duration) {
+            onPropChanged('duration');
+        }
+        onPropChanged('chapters');
+    }
+
+    function updateDuration() {
+        props.duration = props.stableDuration !== null &&
+            (props.stableDuration >= minClipDuration * 1000 || (props.seekable && props.chapters.length > 0)) ?
+            props.stableDuration : null;
+    }
+
     var last_time = 0;
     ipc.on('mpv-prop-change', function(args) {
+        var crossedChapter = false;
         switch (args.name) {
             case 'mpv-version':
                 resolveMPVVersion(args.data);
@@ -190,7 +211,8 @@ function ShellVideo(options) {
                 // If the reported duration changes over time the average duration is always
                 // smaller than the currently reported one so we set the video length to 0 as
                 // this is a live stream.
-                props[args.name] = args.data >= minClipDuration && (!avgDuration || intDuration === avgDuration) ? Math.round(args.data * 1000) : null;
+                props.stableDuration = args.data > 0 && (!avgDuration || intDuration === avgDuration) ? Math.round(args.data * 1000) : null;
+                updateDuration();
                 // The average duration is calculated using right bit shifting by one of the sum of
                 // the previous average and the currently reported value. This method is not very precise
                 // as we get integer value but we avoid floating point errors. JS uses 32 bit values
@@ -202,7 +224,13 @@ function ShellVideo(options) {
                 break;
             }
             case 'time-pos': {
-                props[args.name] = Math.round(args.data*1000);
+                var previousTime = props[args.name];
+                props[args.name] = Math.round(args.data * 1000);
+                if (props.seekable && last_time === Math.floor(props[args.name] / 1000) && previousTime !== props[args.name]) {
+                    crossedChapter = props.chapters.some(({ time }) =>
+                        (previousTime < time && props[args.name] >= time) ||
+                        (previousTime >= time && props[args.name] < time));
+                }
                 break;
             }
             case 'sub-scale': {
@@ -276,6 +304,23 @@ function ShellVideo(options) {
                 onPropChanged('hdrInfo');
                 break;
             }
+            case 'chapter-list': {
+                props.chapters = stream !== null && Array.isArray(args.data) ?
+                    args.data
+                        .filter((chapter) => chapter && Number.isFinite(chapter.time) && chapter.time >= 0)
+                        .map((chapter) => ({
+                            title: typeof chapter.title === 'string' ? chapter.title.trim() : '',
+                            time: Math.round(chapter.time * 1000),
+                        }))
+                        .sort((a, b) => a.time - b.time) : [];
+                updateChapterAvailability();
+                break;
+            }
+            case 'seekable': {
+                props.seekable = stream !== null && args.data === true;
+                updateChapterAvailability();
+                break;
+            }
             // In that case onPropChanged() is manually invoked as track-list contains all
             // the tracks but we have different event for each track type
             case 'track-list': {
@@ -320,9 +365,9 @@ function ShellVideo(options) {
             }
         }
 
-        // Cap time update to update only when a second passes
+        // Emit time updates once per second and when entering a chapter.
         var current_time = args.name === 'time-pos' ? Math.floor(props['time-pos'] / 1000) : null;
-        if((!current_time || last_time !== current_time)&& stremioProps[args.name]) {
+        if ((!current_time || last_time !== current_time || crossedChapter) && stremioProps[args.name]) {
             if(current_time) {
                 last_time = current_time;
             }
@@ -356,6 +401,7 @@ function ShellVideo(options) {
     });
 
     function getProp(propName) {
+        if (propName === 'chapters') return props.seekable ? props.chapters : [];
         if (propName === 'hdrInfo') return props.hdrInfo || null;
         if (propName === 'videoScale') return props.videoScale || 'contain';
         if (propName === 'mediaTitle') return props.mediaTitle || null;
@@ -613,6 +659,7 @@ function ShellVideo(options) {
                 loadGeneration++;
                 var wasASSSubtitlesStylingActive = props.assSubtitlesStylingActive === true;
                 activeVideoReadyLoadId = null;
+                stream = null;
                 props = {
                     loaded: false,
                     pause: false,
@@ -620,6 +667,9 @@ function ShellVideo(options) {
                     speed: 1,
                     subtitlesTracks: [],
                     audioTracks: [],
+                    chapters: [],
+                    seekable: false,
+                    stableDuration: null,
                     buffering: false,
                     buffered: null,
                     aid: null,
@@ -645,6 +695,7 @@ function ShellVideo(options) {
                 onPropChanged('muted');
                 onPropChanged('subtitlesTracks');
                 onPropChanged('selectedSubtitlesTrackId');
+                onPropChanged('chapters');
                 onPropChanged('videoScale');
                 if (wasASSSubtitlesStylingActive) {
                     onPropChanged('assSubtitlesStylingActive');
