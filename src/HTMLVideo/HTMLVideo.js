@@ -133,6 +133,7 @@ function HTMLVideo(options) {
 
     var hls = null;
     var liveDetails = null;
+    var playbackDetails = null;
     var events = new EventEmitter();
     var destroyed = false;
     var stream = null;
@@ -147,6 +148,7 @@ function HTMLVideo(options) {
         live: false,
         buffering: false,
         buffered: false,
+        playbackDetails: false,
         subtitlesTracks: false,
         selectedSubtitlesTrackId: false,
         subtitlesOffset: false,
@@ -240,6 +242,9 @@ function HTMLVideo(options) {
                 }
 
                 return Math.floor(time * 1000);
+            }
+            case 'playbackDetails': {
+                return playbackDetails;
             }
             case 'subtitlesTracks': {
                 if (stream === null) {
@@ -728,9 +733,30 @@ function HTMLVideo(options) {
                                 return;
                             }
 
-                            if (contentType === 'application/vnd.apple.mpegurl' && Hls.isSupported()) {
+                            var isHls = contentType === 'application/vnd.apple.mpegurl';
+                            var useHlsJs = isHls && Hls.isSupported();
+                            var mimeType = typeof contentType === 'string' && contentType.split(';')[0].trim();
+                            playbackDetails = {
+                                transport: useHlsJs ? 'hls-js' : isHls ? 'hls-native' : 'direct',
+                                contentType: /^[\w.+-]+\/[\w.+-]+$/.test(mimeType) ? mimeType : null
+                            };
+                            onPropChanged('playbackDetails');
+                            if (useHlsJs) {
                                 hls = new Hls(HLS_CONFIG);
                                 var activeHls = hls;
+                                hls.on(Hls.Events.BUFFER_CODECS, function(_event, tracks) {
+                                    if (hls !== activeHls) return;
+                                    var codecs = {};
+                                    Object.keys(tracks).forEach(function(type) {
+                                        var track = tracks[type];
+                                        if (track && track.codec && playbackDetails?.codecs?.[type] !== track.codec) codecs[type] = track.codec;
+                                    });
+                                    if (Object.keys(codecs).length === 0) return;
+                                    playbackDetails = Object.assign({}, playbackDetails, {
+                                        codecs: Object.assign({}, playbackDetails.codecs, codecs)
+                                    });
+                                    onPropChanged('playbackDetails');
+                                });
                                 hls.on(Hls.Events.LEVEL_UPDATED, function(_event, data) {
                                     if (hls !== activeHls) return;
                                     liveDetails = data.details;
@@ -785,6 +811,8 @@ function HTMLVideo(options) {
                                 return;
                             }
 
+                            playbackDetails = { transport: 'direct', contentType: null };
+                            onPropChanged('playbackDetails');
                             videoElement.src = stream.url;
                         });
                 } else {
@@ -799,6 +827,7 @@ function HTMLVideo(options) {
                 setProp('pictureInPictureActive', false);
                 stream = null;
                 liveDetails = null;
+                playbackDetails = null;
                 Array.from(videoElement.textTracks).forEach(function(track) {
                     track.oncuechange = null;
                 });
@@ -818,6 +847,7 @@ function HTMLVideo(options) {
                 onPropChanged('live');
                 onPropChanged('buffering');
                 onPropChanged('buffered');
+                onPropChanged('playbackDetails');
                 onPropChanged('subtitlesTracks');
                 onPropChanged('selectedSubtitlesTrackId');
                 onPropChanged('audioTracks');
@@ -925,7 +955,7 @@ HTMLVideo.canPlayStream = function(stream) {
 HTMLVideo.manifest = {
     name: 'HTMLVideo',
     external: false,
-    props: ['stream', 'loaded', 'paused', 'time', 'duration', 'live', 'buffering', 'buffered', 'audioTracks', 'selectedAudioTrackId', 'subtitlesTracks', 'selectedSubtitlesTrackId', 'subtitlesOffset', 'subtitlesSize', 'subtitlesTextColor', 'subtitlesBackgroundColor', 'subtitlesOutlineColor', 'subtitlesBold', 'subtitlesOpacity', 'volume', 'muted', 'playbackSpeed', 'videoScale', 'fullscreen', 'pictureInPicturePossible', 'pictureInPictureActive'],
+    props: ['stream', 'loaded', 'paused', 'time', 'duration', 'live', 'buffering', 'buffered', 'playbackDetails', 'audioTracks', 'selectedAudioTrackId', 'subtitlesTracks', 'selectedSubtitlesTrackId', 'subtitlesOffset', 'subtitlesSize', 'subtitlesTextColor', 'subtitlesBackgroundColor', 'subtitlesOutlineColor', 'subtitlesBold', 'subtitlesOpacity', 'volume', 'muted', 'playbackSpeed', 'videoScale', 'fullscreen', 'pictureInPicturePossible', 'pictureInPictureActive'],
     commands: ['load', 'unload', 'destroy'],
     events: ['propValue', 'propChanged', 'ended', 'error', 'subtitlesTrackLoaded', 'audioTrackLoaded']
 };
