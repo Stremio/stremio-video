@@ -5,6 +5,7 @@ var deepFreeze = require('deep-freeze');
 var Color = require('color');
 var ERROR = require('../error');
 var getContentType = require('./getContentType');
+var makeRenditionNamesUnique = require('./makeRenditionNamesUnique');
 var HLS_CONFIG = require('./hlsConfig');
 
 function isHLSContentType(contentType) {
@@ -749,6 +750,10 @@ function HTMLVideo(options) {
                                     startPosition: videoElement.currentTime > 0 ? videoElement.currentTime : -1
                                 }));
                                 var activeHls = hls;
+                                hls.on(Hls.Events.MANIFEST_PARSED, function(_event, data) {
+                                    makeRenditionNamesUnique(data.audioTracks || []);
+                                    makeRenditionNamesUnique(data.subtitleTracks || []);
+                                });
                                 hls.on(Hls.Events.LEVEL_UPDATED, function(_event, data) {
                                     if (hls !== activeHls) return;
                                     liveDetails = data.details;
