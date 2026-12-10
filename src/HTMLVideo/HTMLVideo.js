@@ -7,6 +7,10 @@ var ERROR = require('../error');
 var getContentType = require('./getContentType');
 var HLS_CONFIG = require('./hlsConfig');
 
+function isHLSContentType(contentType) {
+    return /^(?:application\/(?:vnd\.apple\.mpegurl|x-mpegurl)|audio\/mpegurl)\s*(?:;|$)/i.test(contentType);
+}
+
 function HTMLVideo(options) {
     options = options || {};
 
@@ -90,6 +94,7 @@ function HTMLVideo(options) {
     };
     videoElement.onloadedmetadata = function() {
         onPropChanged('loaded');
+        onPropChanged('paused');
         onPropChanged('pictureInPicturePossible');
     };
     videoElement.onloadeddata = function() {
@@ -136,6 +141,7 @@ function HTMLVideo(options) {
     var events = new EventEmitter();
     var destroyed = false;
     var stream = null;
+    var sourcePending = false;
     var subtitlesOffset = 0;
     var subtitlesOpacity = 1;
     var observedProps = {
@@ -183,7 +189,7 @@ function HTMLVideo(options) {
                     return null;
                 }
 
-                return !!videoElement.paused;
+                return sourcePending ? !videoElement.autoplay : !!videoElement.paused;
             }
             case 'time': {
                 if (stream === null || videoElement.currentTime === null || !isFinite(videoElement.currentTime)) {
@@ -494,7 +500,15 @@ function HTMLVideo(options) {
         switch (propName) {
             case 'paused': {
                 if (stream !== null) {
-                    propValue ? videoElement.pause() : videoElement.play();
+                    if (sourcePending) {
+                        videoElement.autoplay = !propValue;
+                    } else if (propValue) {
+                        videoElement.pause();
+                    } else {
+                        videoElement.play().catch(function() {
+                            onPropChanged('paused');
+                        });
+                    }
                     onPropChanged('paused');
                 }
 
@@ -706,10 +720,11 @@ function HTMLVideo(options) {
                 command('unload');
                 if (commandArgs && commandArgs.stream && typeof commandArgs.stream.url === 'string') {
                     stream = commandArgs.stream;
-                    onPropChanged('stream');
-                    onPropChanged('loaded');
+                    sourcePending = true;
                     videoElement.autoplay = typeof commandArgs.autoplay === 'boolean' ? commandArgs.autoplay : true;
                     videoElement.currentTime = commandArgs.time !== null && isFinite(commandArgs.time) ? parseInt(commandArgs.time, 10) / 1000 : 0;
+                    onPropChanged('stream');
+                    onPropChanged('loaded');
                     onPropChanged('paused');
                     onPropChanged('time');
                     onPropChanged('duration');
@@ -728,8 +743,11 @@ function HTMLVideo(options) {
                                 return;
                             }
 
-                            if (contentType === 'application/vnd.apple.mpegurl' && Hls.isSupported()) {
-                                hls = new Hls(HLS_CONFIG);
+                            sourcePending = false;
+                            if (isHLSContentType(contentType) && Hls.isSupported()) {
+                                hls = new Hls(Object.assign({}, HLS_CONFIG, {
+                                    startPosition: videoElement.currentTime > 0 ? videoElement.currentTime : -1
+                                }));
                                 var activeHls = hls;
                                 hls.on(Hls.Events.LEVEL_UPDATED, function(_event, data) {
                                     if (hls !== activeHls) return;
@@ -785,6 +803,7 @@ function HTMLVideo(options) {
                                 return;
                             }
 
+                            sourcePending = false;
                             videoElement.src = stream.url;
                         });
                 } else {
@@ -798,6 +817,7 @@ function HTMLVideo(options) {
             case 'unload': {
                 setProp('pictureInPictureActive', false);
                 stream = null;
+                sourcePending = false;
                 liveDetails = null;
                 Array.from(videoElement.textTracks).forEach(function(track) {
                     track.oncuechange = null;
@@ -915,7 +935,7 @@ HTMLVideo.canPlayStream = function(stream) {
     return getContentType(stream)
         .then(function(contentType) {
             var video = document.createElement('video');
-            return !!video.canPlayType(contentType) || (contentType === 'application/vnd.apple.mpegurl' && Hls.isSupported());
+            return !!video.canPlayType(contentType) || (isHLSContentType(contentType) && Hls.isSupported());
         })
         .catch(function() {
             return false;
