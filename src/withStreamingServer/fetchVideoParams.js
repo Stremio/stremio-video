@@ -154,12 +154,20 @@ function fetchVideoParams(streamingServerURL, mediaURL, infoHash, fileIdx, behav
             null;
         var frameRate = videoStream && typeof videoStream.frameRate === 'number' && isFinite(videoStream.frameRate) && videoStream.frameRate > 0 ? videoStream.frameRate : null;
         var duration = probe && probe.format && typeof probe.format.duration === 'number' && isFinite(probe.format.duration) && probe.format.duration > 0 ? probe.format.duration : null;
+        var audioCodecs = probe && Array.isArray(probe.streams) ? probe.streams
+            .filter(function(stream) { return stream.track === 'audio' && typeof stream.codec === 'string'; })
+            .map(function(stream) { return stream.codec; }) : [];
         var result = {
             hash: null,
             size: null,
             filename: null,
             fpsMilli: frameRate !== null ? Math.round(frameRate * 1000) : null,
             durationMs: duration !== null ? Math.round(duration * 1000) : null,
+            source: probe ? {
+                container: probe.format && probe.format.name,
+                videoCodec: videoStream && videoStream.codec,
+                audioCodecs: Array.from(new Set(audioCodecs))
+            } : null,
             embeddedSubtitleSignature: null
         };
 
