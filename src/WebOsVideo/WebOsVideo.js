@@ -12,15 +12,15 @@ var HLS_CONTENT_TYPES = [HLS_SOURCE_TYPE, 'application/x-mpegurl', 'audio/mpegur
 var SOURCE_TYPE_TIMEOUT = 20000;
 
 function isHlsContentType(contentType) {
-    return typeof contentType === 'string' &&
-        HLS_CONTENT_TYPES.indexOf(contentType.split(';')[0].trim().toLowerCase()) !== -1;
+    return contentType !== null &&
+        HLS_CONTENT_TYPES.indexOf(contentType.split(';', 1)[0].trim().toLowerCase()) !== -1;
 }
 
 // webOS only treats a URL as HLS from its path suffix or an explicit source type,
 // so extensionless HTTP(S) URLs need their content type before playback starts.
 // Torrent and streaming server URLs are skipped, except for its header proxy.
 function needsSourceType(stream, streamingServerURL) {
-    if (typeof stream.infoHash === 'string') {
+    if (stream.infoHash) {
         return false;
     }
 
@@ -31,7 +31,7 @@ function needsSourceType(stream, streamingServerURL) {
             return false;
         }
 
-        if (streamURL.pathname.split('/').pop().indexOf('.') !== -1) {
+        if (streamURL.pathname.lastIndexOf('.') > streamURL.pathname.lastIndexOf('/')) {
             return false;
         }
 
@@ -735,7 +735,7 @@ function WebOsVideo(options) {
 
     function resolveSourceType(activeStream) {
         var request = {
-            controller: typeof AbortController === 'function' ? new AbortController() : null,
+            controller: typeof AbortController === 'undefined' ? null : new AbortController(),
             timer: null
         };
 
@@ -1129,7 +1129,7 @@ function WebOsVideo(options) {
                     stream = commandArgs.stream;
                     startTime = commandArgs.time;
 
-                    videoElement.autoplay = typeof commandArgs.autoplay === 'boolean' ? commandArgs.autoplay : true;
+                    videoElement.autoplay = commandArgs.autoplay !== false;
                     onPropChanged('stream');
 
                     onPropChanged('loaded');
