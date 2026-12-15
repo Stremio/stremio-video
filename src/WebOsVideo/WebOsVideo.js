@@ -7,6 +7,7 @@ var getContentType = require('../HTMLVideo/getContentType');
 
 var HLS_SOURCE_TYPE = 'application/vnd.apple.mpegurl';
 var HLS_CONTENT_TYPES = [HLS_SOURCE_TYPE, 'application/x-mpegurl', 'audio/mpegurl', 'audio/x-mpegurl'];
+
 // Cold live manifests can take several seconds before their first response.
 var SOURCE_TYPE_TIMEOUT = 20000;
 
@@ -25,6 +26,7 @@ function needsSourceType(stream, streamingServerURL) {
 
     try {
         var streamURL = new URL(stream.url);
+
         if (streamURL.protocol !== 'http:' && streamURL.protocol !== 'https:') {
             return false;
         }
@@ -690,6 +692,7 @@ function WebOsVideo(options) {
             error: videoElement.error
         }));
     }
+
     function onSourceError() {
         if (destroyed) {
             return;
@@ -700,6 +703,7 @@ function WebOsVideo(options) {
             error: videoElement.error
         }));
     }
+
     function attachSource(type) {
         if (type === null) {
             videoElement.src = stream.url;
@@ -711,24 +715,30 @@ function WebOsVideo(options) {
             sourceElement.src = stream.url;
             videoElement.appendChild(sourceElement);
         }
+
         waitForMediaId();
     }
+
     function cancelSourceTypeRequest() {
         if (sourceTypeRequest === null) {
             return;
         }
 
         clearTimeout(sourceTypeRequest.timer);
+
         if (sourceTypeRequest.controller !== null) {
             sourceTypeRequest.controller.abort();
         }
+
         sourceTypeRequest = null;
     }
+
     function resolveSourceType(activeStream) {
         var request = {
             controller: typeof AbortController === 'function' ? new AbortController() : null,
             timer: null
         };
+
         var settle = function(contentType) {
             if (sourceTypeRequest !== request) {
                 return;
@@ -738,6 +748,7 @@ function WebOsVideo(options) {
             sourceTypeRequest = null;
             attachSource(isHlsContentType(contentType) ? HLS_SOURCE_TYPE : null);
         };
+
         sourceTypeRequest = request;
         request.timer = setTimeout(function() {
             cancelSourceTypeRequest();
@@ -749,6 +760,7 @@ function WebOsVideo(options) {
             settle(null);
         });
     }
+
     function onError(error) {
         events.emit('error', error);
         if (error.critical) {
@@ -1106,10 +1118,12 @@ function WebOsVideo(options) {
                 if (commandArgs && commandArgs.stream && typeof commandArgs.stream.url === 'string') {
                     if (stream !== null) {
                         command('unload');
+
                         if (stream !== null || destroyed) {
                             return;
                         }
                     }
+
                     previousMediaId = getUsableMediaId();
                     sourceStartupPending = true;
                     stream = commandArgs.stream;
@@ -1163,11 +1177,13 @@ function WebOsVideo(options) {
                     track.oncuechange = null;
                 });
                 cancelSourceTypeRequest();
+
                 if (sourceElement !== null) {
                     sourceElement.onerror = null;
                     videoElement.removeChild(sourceElement);
                     sourceElement = null;
                 }
+
                 videoElement.removeAttribute('src');
                 videoElement.load();
                 // not sure about this:

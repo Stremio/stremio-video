@@ -15,10 +15,12 @@ class FakeElement {
     }
     appendChild(child) {
         this.children.push(child);
+
         return child;
     }
     removeChild(child) {
         this.children.splice(this.children.indexOf(child), 1);
+
         return child;
     }
     removeAttribute(name) {
@@ -45,9 +47,11 @@ const headResponse = (contentType) => new Response(null, { headers: { 'Content-T
 function createPlayer(t) {
     const container = new FakeElement('div');
     const player = new WebOsVideo({ containerElement: container });
+
     if (t) {
         t.after(() => player.dispatch({ type: 'command', commandName: 'destroy' }));
     }
+
     return {
         player,
         video: container.children.find((element) => element.tagName === 'video'),
@@ -75,6 +79,7 @@ test('extensionless HLS gets a typed source, other URLs keep src without HEAD', 
         assert.equal(video.src, url);
         assert.deepEqual(sources(video), []);
     }
+
     assert.equal(fetch.mock.callCount(), 1);
 });
 
