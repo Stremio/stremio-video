@@ -110,6 +110,7 @@ function ShellVideo(options) {
     var audioDelaySupported = false;
     var audioDelayTimeout = null;
     var loadGeneration = 0;
+    var seekGeneration = 0;
 
     function setBackground(visible) {
         // This is a bit of a hack but there is no better way so far
@@ -207,7 +208,7 @@ function ShellVideo(options) {
                 break;
             }
             case 'time-pos': {
-                props[args.name] = Math.round(args.data*1000);
+                props[args.name] = typeof args.data === 'number' && isFinite(args.data) ? Math.round(args.data * 1000) : null;
                 break;
             }
             case 'sub-scale': {
@@ -226,11 +227,12 @@ function ShellVideo(options) {
             }
             case 'sub-delay':
             case 'audio-delay': {
+                if (typeof args.data !== 'number' || !isFinite(args.data)) return;
                 if (args.name === 'audio-delay') {
                     audioDelaySupported = true;
                     if (audioDelayTimeout !== null) return;
                 }
-                props[args.name] = Math.round(args.data*1000);
+                props[args.name] = Math.round(args.data * 1000);
                 break;
             }
             case 'volume': {
@@ -243,8 +245,8 @@ function ShellVideo(options) {
             case 'paused-for-cache':
             case 'seeking':
             {
+                props[args.name] = args.data;
                 if (args.name === 'paused-for-cache') {
-                    props[args.name] = args.data;
                     updateLoaded();
                 }
                 if(props.buffering !== args.data) {
@@ -417,6 +419,7 @@ function ShellVideo(options) {
             }
             case 'time': {
                 if (stream !== null && propValue !== null && isFinite(propValue)) {
+                    seekGeneration++;
                     ipc.send('mpv-set-prop', ['time-pos', propValue/1000]);
                 }
 
@@ -505,17 +508,21 @@ function ShellVideo(options) {
                 if (typeof propValue === 'number' && isFinite(propValue)) {
                     clearTimeout(audioDelayTimeout);
                     audioDelayTimeout = null;
+                    props['audio-delay'] = Math.round(propValue);
+                    onPropChanged('audioDelay');
                     if (!props.loaded) {
                         ipc.send('mpv-set-prop', [stremioToMPVProps[propName], propValue / 1000]);
                         break;
                     }
-                    props['audio-delay'] = Math.round(propValue);
-                    onPropChanged('audioDelay');
+                    var generation = loadGeneration;
+                    var seekAtChange = seekGeneration;
                     // mpv shifts the video clock on delay changes, a seek in place shifts the audio instead
                     audioDelayTimeout = setTimeout(function() {
+                        if (generation !== loadGeneration) return;
                         audioDelayTimeout = null;
                         ipc.send('mpv-set-prop', [stremioToMPVProps[propName], propValue / 1000]);
-                        if (typeof props.duration === 'number' && isFinite(props['time-pos'])) {
+                        if (seekAtChange === seekGeneration && !props.seeking && !props.pause &&
+                            typeof props.duration === 'number' && typeof props['time-pos'] === 'number' && isFinite(props['time-pos'])) {
                             ipc.send('mpv-set-prop', ['time-pos', props['time-pos'] / 1000]);
                         }
                     }, AUDIO_DELAY_APPLY_TIMEOUT);
@@ -650,6 +657,7 @@ function ShellVideo(options) {
                 props = {
                     loaded: false,
                     pause: false,
+                    seeking: false,
                     mute: false,
                     speed: 1,
                     subtitlesTracks: [],
@@ -681,6 +689,8 @@ function ShellVideo(options) {
                 onPropChanged('buffering');
                 onPropChanged('buffered');
                 onPropChanged('muted');
+                onPropChanged('audioTracks');
+                onPropChanged('selectedAudioTrackId');
                 onPropChanged('subtitlesTracks');
                 onPropChanged('selectedSubtitlesTrackId');
                 onPropChanged('videoScale');
