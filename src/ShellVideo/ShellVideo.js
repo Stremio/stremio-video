@@ -502,8 +502,9 @@ function ShellVideo(options) {
                 break;
             }
             case 'audioDelay': {
-                if (propValue !== null && isFinite(propValue)) {
+                if (typeof propValue === 'number' && isFinite(propValue)) {
                     clearTimeout(audioDelayTimeout);
+                    audioDelayTimeout = null;
                     if (!props.loaded) {
                         ipc.send('mpv-set-prop', [stremioToMPVProps[propName], propValue / 1000]);
                         break;
