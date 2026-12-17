@@ -133,6 +133,7 @@ function HTMLVideo(options) {
 
     var hls = null;
     var liveDetails = null;
+    var playbackDetails = null;
     var events = new EventEmitter();
     var destroyed = false;
     var stream = null;
@@ -140,6 +141,7 @@ function HTMLVideo(options) {
     var subtitlesOpacity = 1;
     var observedProps = {
         stream: false,
+        playbackDetails: false,
         loaded: false,
         paused: false,
         time: false,
@@ -168,6 +170,9 @@ function HTMLVideo(options) {
 
     function getProp(propName) {
         switch (propName) {
+            case 'playbackDetails': {
+                return playbackDetails;
+            }
             case 'stream': {
                 return stream;
             }
@@ -724,6 +729,8 @@ function HTMLVideo(options) {
                     onPropChanged('pictureInPictureActive');
                     getContentType(stream)
                         .then(function(contentType) {
+                            var mimeType = typeof contentType === 'string' && contentType.split(';')[0].trim();
+                            var validMimeType = /^[\w.+-]+\/[\w.+-]+$/.test(mimeType) ? mimeType : null;
                             if (stream !== commandArgs.stream) {
                                 return;
                             }
@@ -774,9 +781,27 @@ function HTMLVideo(options) {
                                 hls.on(Hls.Events.MANIFEST_LOADING, function() {
                                     hls.subtitleTrack = -1;
                                 });
+                                hls.on(Hls.Events.BUFFER_CODECS, function(_event, tracks) {
+                                    if (hls !== activeHls) return;
+                                    var codecs = {};
+                                    Object.keys(tracks).forEach(function(type) {
+                                        var track = tracks[type];
+                                        if (track && track.codec && playbackDetails?.codecs?.[type] !== track.codec) codecs[type] = track.codec;
+                                    });
+                                    if (Object.keys(codecs).length === 0) return;
+                                    playbackDetails = Object.assign({}, playbackDetails, {
+                                        codecs: Object.assign({}, playbackDetails.codecs, codecs)
+                                    });
+                                    onPropChanged('playbackDetails');
+                                });
+                                playbackDetails = { transport: 'hls-js', contentType: validMimeType };
+                                onPropChanged('playbackDetails');
                                 hls.loadSource(stream.url);
                                 hls.attachMedia(videoElement);
                             } else {
+                                var nativeHls = /^(?:application\/(?:vnd\.apple\.mpegurl|x-mpegurl)|audio\/mpegurl)$/i.test(mimeType);
+                                playbackDetails = { transport: nativeHls ? 'hls-native' : 'direct', contentType: validMimeType };
+                                onPropChanged('playbackDetails');
                                 videoElement.src = stream.url;
                             }
                         })
@@ -786,6 +811,8 @@ function HTMLVideo(options) {
                             }
 
                             videoElement.src = stream.url;
+                            playbackDetails = { transport: 'direct', contentType: null };
+                            onPropChanged('playbackDetails');
                         });
                 } else {
                     onError(Object.assign({}, ERROR.UNSUPPORTED_STREAM, {
@@ -802,6 +829,7 @@ function HTMLVideo(options) {
                 Array.from(videoElement.textTracks).forEach(function(track) {
                     track.oncuechange = null;
                 });
+                playbackDetails = null;
                 if (hls !== null) {
                     hls.destroy();
                     hls = null;
@@ -810,6 +838,7 @@ function HTMLVideo(options) {
                 videoElement.load();
                 videoElement.currentTime = 0;
                 videoElement.style.objectFit = 'contain';
+                onPropChanged('playbackDetails');
                 onPropChanged('stream');
                 onPropChanged('loaded');
                 onPropChanged('paused');
@@ -929,5 +958,6 @@ HTMLVideo.manifest = {
     commands: ['load', 'unload', 'destroy'],
     events: ['propValue', 'propChanged', 'ended', 'error', 'subtitlesTrackLoaded', 'audioTrackLoaded']
 };
+HTMLVideo.manifest.props.push('playbackDetails');
 
 module.exports = HTMLVideo;
