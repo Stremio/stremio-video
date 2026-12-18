@@ -709,7 +709,16 @@ function HTMLVideo(options) {
                     onPropChanged('stream');
                     onPropChanged('loaded');
                     videoElement.autoplay = typeof commandArgs.autoplay === 'boolean' ? commandArgs.autoplay : true;
-                    videoElement.currentTime = commandArgs.time !== null && isFinite(commandArgs.time) ? parseInt(commandArgs.time, 10) / 1000 : 0;
+                    var startTime = commandArgs.time !== null && isFinite(commandArgs.time) ? parseInt(commandArgs.time, 10) / 1000 : 0;
+                    videoElement.currentTime = startTime;
+                    if (startTime > 0) {
+                        // WebKit discards a currentTime set before the source is loaded
+                        videoElement.addEventListener('loadedmetadata', function() {
+                            if (stream === commandArgs.stream && videoElement.currentTime < startTime - 1) {
+                                videoElement.currentTime = startTime;
+                            }
+                        }, { once: true });
+                    }
                     onPropChanged('paused');
                     onPropChanged('time');
                     onPropChanged('duration');
@@ -729,7 +738,9 @@ function HTMLVideo(options) {
                             }
 
                             if (contentType === 'application/vnd.apple.mpegurl' && Hls.isSupported()) {
-                                hls = new Hls(HLS_CONFIG);
+                                hls = new Hls(Object.assign({}, HLS_CONFIG, {
+                                    startPosition: startTime > 0 ? startTime : -1
+                                }));
                                 var activeHls = hls;
                                 hls.on(Hls.Events.LEVEL_UPDATED, function(_event, data) {
                                     if (hls !== activeHls) return;
