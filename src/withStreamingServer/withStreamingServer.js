@@ -13,6 +13,8 @@ var isPlayerLoaded = require('./isPlayerLoaded');
 var supportsTranscoding = require('../supportsTranscoding');
 var ERROR = require('../error');
 
+var TIZEN_PROBE_TIMEOUT_MS = 2500;
+
 var FONT_EXTENSION_PATTERN = /\.(?:otc|otf|ttc|ttf|woff2?)(?:$|[?#])/i;
 var FONT_MIME_TYPES = [
     'application/font-sfnt',
@@ -40,10 +42,10 @@ function withStreamingServer(Video) {
                 track.url
         });
     }
-    function fetchStreamProbe(stream, options) {
+    function fetchStreamProbe(stream, options, fetchOptions) {
         var queryParams = new URLSearchParams([['mediaURL', stream.url]]);
 
-        return fetch(url.resolve(options.streamingServerURL, '/hlsv2/probe?' + queryParams.toString()))
+        return fetch(url.resolve(options.streamingServerURL, '/hlsv2/probe?' + queryParams.toString()), fetchOptions)
             .then(function(resp) {
                 if (!resp.ok) {
                     throw new Error(resp.status + ' (' + resp.statusText + ')');
@@ -78,14 +80,52 @@ function withStreamingServer(Video) {
 
         return isFormatSupported && areStreamsSupported && !hasEmbeddedSubtitles && supportedAudioTracks.length < 2;
     }
+    function getNativePlayability(stream, probe) {
+        return Promise.resolve(Video.canPlayStream(stream))
+            .then(function(canPlay) {
+                return { canPlay: canPlay, probe: probe };
+            });
+    }
+    function getTizenPlayability(stream, options) {
+        var hostname = url.parse(options.streamingServerURL).hostname;
+        if (!hostname || hostname === 'localhost' || hostname === 'local.strem.io' ||
+            hostname === '::1' || /^127\./.test(hostname)) {
+            return getNativePlayability(stream, null);
+        }
+
+        var controller = typeof AbortController === 'function' ? new AbortController() : null;
+        var timeout;
+        return Promise.race([
+            fetchStreamProbe(stream, options, controller ? { signal: controller.signal } : undefined)
+                .catch(function() { return null; }),
+            new Promise(function(resolve) {
+                timeout = setTimeout(function() {
+                    resolve(null);
+                    if (controller) controller.abort();
+                }, TIZEN_PROBE_TIMEOUT_MS);
+            })
+        ]).then(function(probe) {
+            clearTimeout(timeout);
+            if (!probe || !probe.format || !Array.isArray(probe.streams)) {
+                return getNativePlayability(stream, null);
+            }
+
+            var video = probe.streams.find(function(track) { return track && track.track === 'video'; });
+            var audio = probe.streams.filter(function(track) { return track && track.track === 'audio'; });
+            if (video && ['h264', 'hevc', 'h265'].includes(video.codec) && audio.length &&
+                audio.every(function(track) { return track.codec === 'dts'; })) {
+                return { canPlay: false, probe: probe, copyVideoCodec: video.codec };
+            }
+
+            return getNativePlayability(stream, probe);
+        });
+    }
     function getPlayability(stream, options) {
         return supportsTranscoding()
             .then(function(supported) {
                 if (!supported) {
-                    return Promise.resolve(Video.canPlayStream(stream))
-                        .then(function(canPlay) {
-                            return { canPlay: canPlay, probe: null };
-                        });
+                    return options && options.platform === 'Tizen' ?
+                        getTizenPlayability(stream, options) : getNativePlayability(stream, null);
                 }
 
                 return fetchStreamProbe(stream, options)
@@ -95,10 +135,7 @@ function withStreamingServer(Video) {
                     .catch(function() {
                         // This uses content-type header in HTMLVideo which is unreliable.
                         // Probe can also fail due to CORS.
-                        return Promise.resolve(Video.canPlayStream(stream))
-                            .then(function(canPlay) {
-                                return { canPlay: canPlay, probe: null };
-                            });
+                        return getNativePlayability(stream, null);
                     });
             });
     }
@@ -291,15 +328,17 @@ function withStreamingServer(Video) {
                                             queryParams.set('forceTranscoding', '1');
                                         }
 
-                                        videoCodecs.forEach(function(videoCodec) {
+                                        var hlsVideoCodecs = playability.copyVideoCodec ? [playability.copyVideoCodec] : videoCodecs;
+                                        var hlsAudioCodecs = playability.copyVideoCodec ? ['aac'] : audioCodecs;
+                                        hlsVideoCodecs.forEach(function(videoCodec) {
                                             queryParams.append('videoCodecs', videoCodec);
                                         });
 
-                                        audioCodecs.forEach(function(audioCodec) {
+                                        hlsAudioCodecs.forEach(function(audioCodec) {
                                             queryParams.append('audioCodecs', audioCodec);
                                         });
 
-                                        queryParams.set('maxAudioChannels', maxAudioChannels);
+                                        queryParams.set('maxAudioChannels', playability.copyVideoCodec ? 2 : maxAudioChannels);
 
                                         var probePromise = playability.probe !== null ?
                                             Promise.resolve(playability.probe)
