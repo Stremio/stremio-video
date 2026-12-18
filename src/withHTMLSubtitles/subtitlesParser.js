@@ -22,7 +22,8 @@ function parse(text) {
                 startTime: (c.startTime * 1000) | 0,
                 endTime: (c.endTime * 1000) | 0,
                 text: text,
-                top: /\\an[789]/.test(tags)
+                top: /\\an[789]/.test(tags),
+                linePosition: c.vertical === '' && c.snapToLines === false ? { line: c.line, align: c.align } : null
             };
             cues.push(cue);
             cuesByTime[cue.startTime] = cuesByTime[cue.startTime] || [];
