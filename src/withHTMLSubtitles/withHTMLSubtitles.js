@@ -374,7 +374,10 @@ function withHTMLSubtitles(Video) {
             const startInterval = currentTime - PREVIEW_INTERVAL;
             const endInterval = currentTime + PREVIEW_INTERVAL;
 
-            preview = Object.values(cuesByTime).flat().filter((cue) => cue.startTime >= startInterval && cue.endTime <= endInterval).map(({ startTime, endTime, text }) => ({
+            if (!cuesByTime.previewCues) {
+                cuesByTime.previewCues = cuesByTime.times.flatMap((time) => cuesByTime[time]);
+            }
+            preview = cuesByTime.previewCues.filter((cue) => cue.startTime >= startInterval && cue.endTime <= endInterval).map(({ startTime, endTime, text }) => ({
                 startTime,
                 endTime,
                 text,
