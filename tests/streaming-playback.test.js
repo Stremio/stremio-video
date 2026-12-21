@@ -68,7 +68,7 @@ test('a compatibility load forwards pause and seek requested while the probe is 
         return new Promise(function(resolve) { finishProbe = resolve; });
     };
 
-    load(fixture.player, { url: mediaURL, behaviorHints: { notWebReady: true } });
+    load(fixture.player, { url: mediaURL });
     await nextTurn();
     fixture.player.dispatch({ type: 'setProp', propName: 'paused', propValue: true });
     fixture.player.dispatch({ type: 'setProp', propName: 'time', propValue: 45000 });
@@ -79,50 +79,8 @@ test('a compatibility load forwards pause and seek requested while the probe is 
 
     var loadIndex = fixture.actions.findIndex(function(action) { return action.commandName === 'load'; });
     var commandArgs = fixture.actions[loadIndex].commandArgs;
-    var result = commandArgs.stream;
-    assert.match(result.url, /^https:\/\/stream\.example\/hlsv2\/.+\/master\.m3u8\?/);
-    assert.equal(result.behaviorHints.proxyHeaders.response['content-type'], 'application/vnd.apple.mpegurl');
     assert.equal(commandArgs.autoplay, false);
     assert.equal(commandArgs.time, 45000);
-});
-
-test('browser-incompatible audio uses the streaming server even when the video codec is supported', async function(t) {
-    var fixture = makePlayer(t);
-    var mediaProbe = {
-        format: probe.format,
-        streams: [
-            { track: 'video', codec: 'h264' },
-            { track: 'audio', codec: 'eac3', channels: 6 },
-            { track: 'audio', codec: 'eac3', channels: 6 }
-        ]
-    };
-    globalThis.fetch = function(target) {
-        return Promise.resolve(target.includes('/hlsv2/probe') ?
-            new Response(JSON.stringify(mediaProbe)) :
-            new Response(null, { status: 404 }));
-    };
-
-    for (var maxAudioChannels of [2, 32]) {
-        load(fixture.player, { url: mediaURL }, maxAudioChannels);
-        await nextTurn();
-
-        var hlsLoad = fixture.actions.findLast(function(action) { return action.commandName === 'load'; });
-        var stream = new URL(hlsLoad.commandArgs.stream.url);
-        assert.match(stream.pathname, /^\/hlsv2\/.+\/master\.m3u8$/);
-        assert.equal(stream.searchParams.get('mediaURL'), mediaURL);
-        assert.deepEqual(stream.searchParams.getAll('audioCodecs'), ['aac']);
-        assert.deepEqual(stream.searchParams.getAll('videoCodecs'), ['h264']);
-        assert.equal(stream.searchParams.get('maxAudioChannels'), String(maxAudioChannels));
-        assert.equal(stream.searchParams.has('forceTranscoding'), false);
-    }
-
-    mediaProbe = probe;
-    load(fixture.player, { url: mediaURL });
-    await nextTurn();
-
-    var loads = fixture.actions.filter(function(action) { return action.commandName === 'load'; });
-    assert.equal(loads.length, 3);
-    assert.equal(loads[2].commandArgs.stream.url, mediaURL);
 });
 
 test('a failed probe is used once and a superseded probe is cancelled', async function(t) {

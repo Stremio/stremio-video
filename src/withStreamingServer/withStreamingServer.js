@@ -92,8 +92,7 @@ function withStreamingServer(Video) {
 
                 return fetchStreamProbe(stream, options)
                     .then(function(probe) {
-                        var notWebReady = isHTMLVideo && stream.behaviorHints && stream.behaviorHints.notWebReady;
-                        return { canPlay: !notWebReady && canPlayProbe(probe, options), probe: probe, probeAttempted: true };
+                        return { canPlay: canPlayProbe(probe, options), probe: probe, probeAttempted: true };
                     })
                     .catch(function(error) {
                         if (options.signal && options.signal.aborted) {
@@ -290,8 +289,7 @@ function withStreamingServer(Video) {
                                     maxAudioChannels: maxAudioChannels,
                                     signal: signal
                                 });
-                                var mediaStream = Object.assign({}, commandArgs.stream, { url: mediaURL });
-                                return (commandArgs.forceTranscoding ? Promise.resolve({ canPlay: false, probe: null }) : getPlayability(mediaStream, canPlayStreamOptions))
+                                return (commandArgs.forceTranscoding ? Promise.resolve({ canPlay: false, probe: null }) : getPlayability({ url: mediaURL }, canPlayStreamOptions))
                                     .catch(function(error) {
                                         if (signal && signal.aborted) {
                                             throw error;
@@ -339,7 +337,7 @@ function withStreamingServer(Video) {
                                         var probePromise = playability.probeAttempted ?
                                             Promise.resolve(playability.probe)
                                             :
-                                            fetchStreamProbe(mediaStream, canPlayStreamOptions).catch(function() { return null; });
+                                            fetchStreamProbe({ url: mediaURL }, canPlayStreamOptions).catch(function() { return null; });
 
                                         return probePromise.then(function(probe) {
                                             return {
@@ -352,8 +350,8 @@ function withStreamingServer(Video) {
                                                     subtitles: subtitles,
                                                     _embeddedASSSources: getEmbeddedASSSources(probe, commandArgs.streamingServerURL, id, queryParams),
                                                     behaviorHints: {
-                                                        proxyHeaders: {
-                                                            response: { 'content-type': 'application/vnd.apple.mpegurl' }
+                                                        headers: {
+                                                            'content-type': 'application/vnd.apple.mpegurl'
                                                         }
                                                     }
                                                 }

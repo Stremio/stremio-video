@@ -8,10 +8,6 @@ var getContentType = require('./getContentType');
 var HLS_CONFIG = require('./hlsConfig');
 var HLS_SEEK_RETRY_DELAYS = [400, 800, 1600, 2000];
 
-function isHLSContentType(contentType) {
-    return /^(?:application\/(?:vnd\.apple\.mpegurl|x-mpegurl)|audio\/mpegurl)\s*(?:;|$)/i.test(contentType);
-}
-
 function HTMLVideo(options) {
     options = options || {};
 
@@ -53,7 +49,6 @@ function HTMLVideo(options) {
     videoElement.ontimeupdate = function() {
         onPropChanged('time');
         onPropChanged('buffered');
-        onPropChanged('bufferedRanges');
         onPropChanged('live');
     };
     videoElement.ondurationchange = function() {
@@ -61,7 +56,6 @@ function HTMLVideo(options) {
         onPropChanged('live');
     };
     videoElement.onprogress = function() {
-        onPropChanged('bufferedRanges');
         onPropChanged('live');
     };
     videoElement.onwaiting = function() {
@@ -80,7 +74,6 @@ function HTMLVideo(options) {
         onPropChanged('seeking');
         onPropChanged('buffering');
         onPropChanged('buffered');
-        onPropChanged('bufferedRanges');
     };
     videoElement.onstalled = function() {
         onPropChanged('buffering');
@@ -151,7 +144,6 @@ function HTMLVideo(options) {
     var destroyed = false;
     var stream = null;
     var sourcePending = false;
-    var bufferedRanges = null;
     var subtitlesOffset = 0;
     var subtitlesOpacity = 1;
     var observedProps = {
@@ -164,7 +156,6 @@ function HTMLVideo(options) {
         live: false,
         buffering: false,
         buffered: false,
-        bufferedRanges: false,
         subtitlesTracks: false,
         selectedSubtitlesTrackId: false,
         subtitlesOffset: false,
@@ -207,32 +198,6 @@ function HTMLVideo(options) {
             hls.stopLoad();
         }
         scheduleHlsSeek(buffered ? 0 : 90);
-    }
-
-    function getBufferedRanges() {
-        if (stream === null) {
-            bufferedRanges = null;
-            return bufferedRanges;
-        }
-
-        var ranges = videoElement.buffered;
-        var changed = bufferedRanges === null || bufferedRanges.length !== ranges.length;
-        var next = Array.from({ length: ranges.length }, function(_range, index) {
-            var start = Math.floor(ranges.start(index) * 1000);
-            var end = Math.floor(ranges.end(index) * 1000);
-            var previous = bufferedRanges && bufferedRanges[index];
-            if (previous && previous[0] === start && previous[1] === end) {
-                return previous;
-            }
-
-            changed = true;
-            return Object.freeze([start, end]);
-        });
-        if (changed) {
-            bufferedRanges = Object.freeze(next);
-        }
-
-        return bufferedRanges;
     }
 
     function getProp(propName) {
@@ -312,9 +277,6 @@ function HTMLVideo(options) {
                 }
 
                 return Math.floor(time * 1000);
-            }
-            case 'bufferedRanges': {
-                return getBufferedRanges();
             }
             case 'subtitlesTracks': {
                 if (stream === null) {
@@ -556,11 +518,7 @@ function HTMLVideo(options) {
     }
     function onPropChanged(propName) {
         if (observedProps[propName]) {
-            var previousRanges = bufferedRanges;
-            var value = getProp(propName);
-            if (propName !== 'bufferedRanges' || previousRanges !== value) {
-                events.emit('propChanged', propName, value);
-            }
+            events.emit('propChanged', propName, getProp(propName));
         }
     }
     function observeProp(propName) {
@@ -807,7 +765,6 @@ function HTMLVideo(options) {
                     onPropChanged('duration');
                     onPropChanged('buffering');
                     onPropChanged('buffered');
-                    onPropChanged('bufferedRanges');
                     onPropChanged('subtitlesTracks');
                     onPropChanged('selectedSubtitlesTrackId');
                     onPropChanged('audioTracks');
@@ -822,17 +779,11 @@ function HTMLVideo(options) {
                             }
 
                             sourcePending = false;
-                            if (isHLSContentType(contentType) && Hls.isSupported()) {
+                            if (contentType === 'application/vnd.apple.mpegurl' && Hls.isSupported()) {
                                 hls = new Hls(Object.assign({}, HLS_CONFIG, {
-                                    workerPath: options.hlsWorkerPath || null,
                                     startPosition: videoElement.currentTime > 0 ? videoElement.currentTime : -1
                                 }));
                                 var activeHls = hls;
-                                var onBufferUpdated = function() {
-                                    if (hls === activeHls) onPropChanged('bufferedRanges');
-                                };
-                                hls.on(Hls.Events.BUFFER_APPENDED, onBufferUpdated);
-                                hls.on(Hls.Events.BUFFER_FLUSHED, onBufferUpdated);
                                 hls.on(Hls.Events.LEVEL_UPDATED, function(_event, data) {
                                     if (hls !== activeHls) return;
                                     liveDetails = data.details;
@@ -937,7 +888,6 @@ function HTMLVideo(options) {
                 onPropChanged('live');
                 onPropChanged('buffering');
                 onPropChanged('buffered');
-                onPropChanged('bufferedRanges');
                 onPropChanged('subtitlesTracks');
                 onPropChanged('selectedSubtitlesTrackId');
                 onPropChanged('audioTracks');
@@ -1035,7 +985,7 @@ HTMLVideo.canPlayStream = function(stream) {
     return getContentType(stream)
         .then(function(contentType) {
             var video = document.createElement('video');
-            return !!video.canPlayType(contentType) || (isHLSContentType(contentType) && Hls.isSupported());
+            return !!video.canPlayType(contentType) || (contentType === 'application/vnd.apple.mpegurl' && Hls.isSupported());
         })
         .catch(function() {
             return false;
@@ -1045,7 +995,7 @@ HTMLVideo.canPlayStream = function(stream) {
 HTMLVideo.manifest = {
     name: 'HTMLVideo',
     external: false,
-    props: ['stream', 'loaded', 'paused', 'seeking', 'time', 'duration', 'live', 'buffering', 'buffered', 'bufferedRanges', 'audioTracks', 'selectedAudioTrackId', 'subtitlesTracks', 'selectedSubtitlesTrackId', 'subtitlesOffset', 'subtitlesSize', 'subtitlesTextColor', 'subtitlesBackgroundColor', 'subtitlesOutlineColor', 'subtitlesBold', 'subtitlesOpacity', 'volume', 'muted', 'playbackSpeed', 'videoScale', 'fullscreen', 'pictureInPicturePossible', 'pictureInPictureActive'],
+    props: ['stream', 'loaded', 'paused', 'seeking', 'time', 'duration', 'live', 'buffering', 'buffered', 'audioTracks', 'selectedAudioTrackId', 'subtitlesTracks', 'selectedSubtitlesTrackId', 'subtitlesOffset', 'subtitlesSize', 'subtitlesTextColor', 'subtitlesBackgroundColor', 'subtitlesOutlineColor', 'subtitlesBold', 'subtitlesOpacity', 'volume', 'muted', 'playbackSpeed', 'videoScale', 'fullscreen', 'pictureInPicturePossible', 'pictureInPictureActive'],
     commands: ['load', 'unload', 'destroy'],
     events: ['propValue', 'propChanged', 'ended', 'error', 'subtitlesTrackLoaded', 'audioTrackLoaded']
 };
