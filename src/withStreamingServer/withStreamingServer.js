@@ -157,13 +157,15 @@ function withStreamingServer(Video) {
         var loaded = false;
         var actionsQueue = [];
         var videoParams = null;
+        var playbackInfo = null;
         var preparedEmbeddedSubtitleSignature = null;
         var preparedVideoFpsMilli = null;
         var events = new EventEmitter();
         var destroyed = false;
         var observedProps = {
             stream: false,
-            videoParams: false
+            videoParams: false,
+            playbackInfo: false
         };
 
         function flushActionsQueue() {
@@ -206,6 +208,9 @@ function withStreamingServer(Video) {
                 case 'videoParams': {
                     return videoParams;
                 }
+                case 'playbackInfo': {
+                    return playbackInfo;
+                }
                 default: {
                     return videoPropValue;
                 }
@@ -214,7 +219,8 @@ function withStreamingServer(Video) {
         function observeProp(propName) {
             switch (propName) {
                 case 'stream':
-                case 'videoParams': {
+                case 'videoParams':
+                case 'playbackInfo': {
                     events.emit('propValue', propName, getProp(propName, null));
                     observedProps[propName] = true;
                     return true;
@@ -331,6 +337,12 @@ function withStreamingServer(Video) {
                                     return;
                                 }
 
+                                playbackInfo = {
+                                    converted: result.stream.url !== result.mediaURL,
+                                    container: result.probe ? result.probe.format.name : null,
+                                    tracks: result.probe ? result.probe.streams.filter(function(stream) { return ['video', 'audio'].includes(stream.track); }) : []
+                                };
+                                onPropChanged('playbackInfo');
                                 video.dispatch({
                                     type: 'command',
                                     commandName: 'load',
@@ -490,10 +502,12 @@ function withStreamingServer(Video) {
                     loaded = false;
                     actionsQueue = [];
                     videoParams = null;
+                    playbackInfo = null;
                     preparedEmbeddedSubtitleSignature = null;
                     preparedVideoFpsMilli = null;
                     onPropChanged('stream');
                     onPropChanged('videoParams');
+                    onPropChanged('playbackInfo');
                     return false;
                 }
                 case 'destroy': {
@@ -563,7 +577,7 @@ function withStreamingServer(Video) {
     VideoWithStreamingServer.manifest = {
         name: Video.manifest.name + 'WithStreamingServer',
         external: Video.manifest.external,
-        props: Video.manifest.props.concat(['stream', 'videoParams'])
+        props: Video.manifest.props.concat(['stream', 'videoParams', 'playbackInfo'])
             .filter(function(value, index, array) { return array.indexOf(value) === index; }),
         commands: Video.manifest.commands.concat(['load', 'unload', 'destroy', 'addExtraSubtitlesTracks'])
             .filter(function(value, index, array) { return array.indexOf(value) === index; }),
