@@ -55,9 +55,7 @@ function HTMLVideo(options) {
         onPropChanged('live');
     };
     videoElement.onprogress = function() {
-        if (videoElement.paused) {
-            onPropChanged('buffered');
-        }
+        onPropChanged('buffered');
         onPropChanged('live');
     };
     videoElement.onwaiting = function() {
