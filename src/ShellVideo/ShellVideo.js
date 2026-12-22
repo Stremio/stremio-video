@@ -13,6 +13,7 @@ var stremioToMPVProps = {
     'paused': 'pause',
     'time': 'time-pos',
     'duration': 'duration',
+    'chapters': 'chapters',
     'buffering': 'buffering',
     'buffered': 'demuxer-cache-time',
     'volume': 'volume',
@@ -79,6 +80,7 @@ function ShellVideo(options) {
     ipc.send('mpv-observe-prop', 'metadata');
     ipc.send('mpv-observe-prop', 'video-params'); // video width/height
     ipc.send('mpv-observe-prop', 'track-list');
+    ipc.send('mpv-observe-prop', 'chapter-list');
 
     ipc.send('mpv-observe-prop', 'paused-for-cache');
     ipc.send('mpv-observe-prop', 'cache-buffering-state');
@@ -300,6 +302,13 @@ function ShellVideo(options) {
                 onPropChanged('hdrInfo');
                 break;
             }
+            case 'chapter-list': {
+                props.chapters = args.data.map(function(x) {
+                    return { title: x.title, time: Math.max(0, Math.round(x.time * 1000)) };
+                });
+                onPropChanged('chapters');
+                break;
+            }
             // In that case onPropChanged() is manually invoked as track-list contains all
             // the tracks but we have different event for each track type
             case 'track-list': {
@@ -313,6 +322,8 @@ function ShellVideo(options) {
                             origin: 'EMBEDDED',
                             embedded: true,
                             mode: x.id === props.aid ? 'showing' : 'disabled',
+                            codec: x.codec || null,
+                            channels: x['demux-channel-count'] || null,
                         };
                     });
                 onPropChanged('audioTracks');
@@ -672,6 +683,7 @@ function ShellVideo(options) {
                     speed: 1,
                     subtitlesTracks: [],
                     audioTracks: [],
+                    chapters: [],
                     buffering: false,
                     buffered: null,
                     aid: null,
@@ -702,6 +714,7 @@ function ShellVideo(options) {
                 onPropChanged('muted');
                 onPropChanged('audioTracks');
                 onPropChanged('subtitlesTracks');
+                onPropChanged('chapters');
                 onPropChanged('selectedSubtitlesTrackId');
                 onPropChanged('videoScale');
                 if (wasASSSubtitlesStylingActive) {

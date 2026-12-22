@@ -67,6 +67,10 @@ function parse(text) {
                         c1.endTime - c2.endTime;
                 });
             }
+            cuesByTime.cues = cues.sort(function(c1, c2) {
+                return c1.startTime - c2.startTime ||
+                    c1.endTime - c2.endTime;
+            });
 
             parser.oncue = null;
             parser.onparsingerror = null;

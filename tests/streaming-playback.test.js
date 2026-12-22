@@ -15,7 +15,7 @@ var probe = {
 function makePlayer(t) {
     var originalFetch = globalThis.fetch;
     globalThis.window = { navigator: { userAgent: '' } };
-    globalThis.document = { createElement: function() { return {}; } };
+    globalThis.document = { createElement: function() { return { canPlayType: function() { return ''; } }; } };
     t.after(function() {
         delete globalThis.window;
         delete globalThis.document;
