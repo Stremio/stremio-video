@@ -3,8 +3,6 @@ var cloneDeep = require('lodash.clonedeep');
 var deepFreeze = require('deep-freeze');
 var ERROR = require('../error');
 
-var IFRAME_ORIGIN = 'https://yt.strem.io';
-
 function YouTubeIFrameVideo(options) {
     options = options || {};
 
@@ -44,20 +42,18 @@ function YouTubeIFrameVideo(options) {
     }
 
     var iFrameElement = document.createElement('iframe');
-    iFrameElement.src = IFRAME_ORIGIN;
-    iFrameElement.setAttribute('allow', 'autoplay; encrypted-media; fullscreen');
-    iFrameElement.setAttribute('allowfullscreen', '');
+    iFrameElement.src = 'https://yt.strem.io';
+    iFrameElement.allow = 'autoplay';
     iFrameElement.style = 'height: 100%; width: 100%; border: none;';
     iFrameElement.onerror = onIFrameError;
+    containerElement.appendChild(iFrameElement);
 
     function sendAction(name, ...args) {
-        if (!ready) return;
-
         try {
             iFrameElement.contentWindow.postMessage(JSON.stringify({
                 name,
                 args
-            }), IFRAME_ORIGIN);
+            }), '*');
         } catch (e) {
             console.error('Failed to send command to iFrame:', e);
         }
@@ -172,22 +168,15 @@ function YouTubeIFrameVideo(options) {
     }
 
     function onIFrameMessage(event) {
-        if (destroyed || event.origin !== IFRAME_ORIGIN || event.source !== iFrameElement.contentWindow || typeof event.data !== 'string') {
-            return;
-        }
-
         try {
             var message = JSON.parse(event.data);
-            if (message && typeof message.name === 'string' && Array.isArray(message.args)) {
-                onMessage(message);
-            }
+            onMessage(message);
         } catch (e) {
             console.error('Failed to parse message', e);
         }
     }
 
     window.addEventListener('message', onIFrameMessage);
-    containerElement.appendChild(iFrameElement);
 
     function onError(error) {
         events.emit('error', error);
@@ -345,7 +334,6 @@ function YouTubeIFrameVideo(options) {
                 command('unload');
                 destroyed = true;
                 window.removeEventListener('message', onIFrameMessage);
-                iFrameElement.onerror = null;
                 events.removeAllListeners();
                 sendAction('destroy');
                 containerElement.removeChild(iFrameElement);
