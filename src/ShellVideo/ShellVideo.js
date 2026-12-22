@@ -5,6 +5,7 @@ var ERROR = require('../error');
 
 var SUBS_SCALE_FACTOR = 0.0066;
 var EOF_END_TOLERANCE = 60000;
+var AUDIO_DELAY_APPLY_TIMEOUT = 300;
 
 var stremioToMPVProps = {
     'loaded': 'loaded',
@@ -20,6 +21,7 @@ var stremioToMPVProps = {
     'playbackSpeed': 'speed',
     'audioTracks': 'audioTracks',
     'selectedAudioTrackId': 'aid',
+    'audioDelay': 'audio-delay',
     'subtitlesTracks': 'subtitlesTracks',
     'selectedSubtitlesTrackId': 'sid',
     'subtitlesSize': 'sub-scale',
@@ -88,6 +90,7 @@ function ShellVideo(options) {
     ipc.send('mpv-observe-prop', 'demuxer-cache-time');
 
     ipc.send('mpv-observe-prop', 'aid');
+    ipc.send('mpv-observe-prop', 'audio-delay');
     ipc.send('mpv-observe-prop', 'vid');
     ipc.send('mpv-observe-prop', 'sid');
     ipc.send('mpv-observe-prop', 'sub-scale');
@@ -109,6 +112,10 @@ function ShellVideo(options) {
     var minClipDuration = 30;
     var activeVideoReadyLoadId = null;
     var videoReadyEventsSupported = false;
+    var audioDelaySupported = false;
+    var audioDelayTimeout = null;
+    var pendingAudioDelay = null;
+    var defaultAudioDelay = null;
     var loadGeneration = 0;
 
     function setBackground(visible) {
@@ -192,6 +199,16 @@ function ShellVideo(options) {
             props.stableDuration : null;
     }
 
+    function clearPendingAudioDelay() {
+        clearTimeout(audioDelayTimeout);
+        audioDelayTimeout = null;
+        pendingAudioDelay = null;
+    }
+    function applyPendingAudioDelay() {
+        ipc.send('mpv-set-prop', ['audio-delay', pendingAudioDelay / 1000]);
+        clearPendingAudioDelay();
+    }
+
     var last_time = 0;
     ipc.on('mpv-prop-change', function(args) {
         var crossedChapter = false;
@@ -225,7 +242,7 @@ function ShellVideo(options) {
             }
             case 'time-pos': {
                 var previousTime = props[args.name];
-                props[args.name] = Math.round(args.data * 1000);
+                props[args.name] = typeof args.data === 'number' && isFinite(args.data) ? Math.round(args.data * 1000) : null;
                 if (props.seekable && last_time === Math.floor(props[args.name] / 1000) && previousTime !== props[args.name]) {
                     crossedChapter = props.chapters.some(({ time }) =>
                         (previousTime < time && props[args.name] >= time) ||
@@ -247,8 +264,15 @@ function ShellVideo(options) {
                 }
                 break;
             }
-            case 'sub-delay': {
-                props[args.name] = Math.round(args.data*1000);
+            case 'sub-delay':
+            case 'audio-delay': {
+                if (typeof args.data !== 'number' || !isFinite(args.data)) return;
+                if (args.name === 'audio-delay') {
+                    audioDelaySupported = true;
+                    if (defaultAudioDelay === null) defaultAudioDelay = args.data;
+                    if (pendingAudioDelay !== null) return;
+                }
+                props[args.name] = Math.round(args.data * 1000);
                 break;
             }
             case 'volume': {
@@ -261,8 +285,8 @@ function ShellVideo(options) {
             case 'paused-for-cache':
             case 'seeking':
             {
+                props[args.name] = args.data;
                 if (args.name === 'paused-for-cache') {
-                    props[args.name] = args.data;
                     updateLoaded();
                 }
                 if(props.buffering !== args.data) {
@@ -409,6 +433,7 @@ function ShellVideo(options) {
         if (propName === 'subtitlesSize' && typeof props.subtitlesSize === 'number') return props.subtitlesSize;
         if (propName === 'subtitlesOffset' && typeof props.subtitlesOffset === 'number') return props.subtitlesOffset;
         if (propName === 'subtitlesBold') return props['sub-bold'] === true;
+        if (propName === 'audioDelay') return audioDelaySupported ? props['audio-delay'] || 0 : null;
         if(stremioToMPVProps[propName]) return props[stremioToMPVProps[propName]];
         // eslint-disable-next-line no-console
         console.log('Unsupported prop requested', propName);
@@ -452,6 +477,7 @@ function ShellVideo(options) {
             }
             case 'time': {
                 if (stream !== null && propValue !== null && isFinite(propValue)) {
+                    if (pendingAudioDelay !== null) applyPendingAudioDelay();
                     ipc.send('mpv-set-prop', ['time-pos', propValue/1000]);
                 }
 
@@ -534,6 +560,30 @@ function ShellVideo(options) {
             }
             case 'subtitlesDelay': {
                 ipc.send('mpv-set-prop', [stremioToMPVProps[propName], propValue]);
+                break;
+            }
+            case 'audioDelay': {
+                if (typeof propValue === 'number' && isFinite(propValue)) {
+                    clearPendingAudioDelay();
+                    if (defaultAudioDelay === null) defaultAudioDelay = 0;
+                    props['audio-delay'] = Math.round(propValue);
+                    onPropChanged('audioDelay');
+                    if (!props.loaded) {
+                        ipc.send('mpv-set-prop', [stremioToMPVProps[propName], propValue / 1000]);
+                        break;
+                    }
+                    var generation = loadGeneration;
+                    pendingAudioDelay = propValue;
+                    // mpv shifts the video clock on delay changes, a seek in place shifts the audio instead
+                    audioDelayTimeout = setTimeout(function() {
+                        if (generation !== loadGeneration) return;
+                        applyPendingAudioDelay();
+                        if (!props.seeking &&
+                            typeof props.duration === 'number' && typeof props['time-pos'] === 'number' && isFinite(props['time-pos'])) {
+                            ipc.send('mpv-set-prop', ['time-pos', props['time-pos'] / 1000]);
+                        }
+                    }, AUDIO_DELAY_APPLY_TIMEOUT);
+                }
                 break;
             }
             case 'subtitlesOffset': {
@@ -657,12 +707,14 @@ function ShellVideo(options) {
             }
             case 'unload': {
                 loadGeneration++;
+                clearPendingAudioDelay();
                 var wasASSSubtitlesStylingActive = props.assSubtitlesStylingActive === true;
                 activeVideoReadyLoadId = null;
                 stream = null;
                 props = {
                     loaded: false,
                     pause: false,
+                    seeking: false,
                     mute: false,
                     speed: 1,
                     subtitlesTracks: [],
@@ -681,6 +733,11 @@ function ShellVideo(options) {
                 avgDuration = 0;
                 durationReady = false;
                 ipc.send('mpv-command', ['stop']);
+                if (typeof defaultAudioDelay === 'number') {
+                    props['audio-delay'] = Math.round(defaultAudioDelay * 1000);
+                    ipc.send('mpv-set-prop', ['audio-delay', defaultAudioDelay]);
+                    onPropChanged('audioDelay');
+                }
                 ipc.send('mpv-set-prop', ['force-media-title', '']);
                 ipc.send('mpv-set-prop', ['keepaspect', true]);
                 ipc.send('mpv-set-prop', ['panscan', 0.0]);
@@ -693,6 +750,7 @@ function ShellVideo(options) {
                 onPropChanged('buffering');
                 onPropChanged('buffered');
                 onPropChanged('muted');
+                onPropChanged('audioTracks');
                 onPropChanged('subtitlesTracks');
                 onPropChanged('selectedSubtitlesTrackId');
                 onPropChanged('chapters');
