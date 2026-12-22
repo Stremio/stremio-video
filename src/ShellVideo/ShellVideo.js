@@ -313,6 +313,8 @@ function ShellVideo(options) {
                             origin: 'EMBEDDED',
                             embedded: true,
                             mode: x.id === props.aid ? 'showing' : 'disabled',
+                            codec: x.codec || null,
+                            channels: x['demux-channel-count'] || null,
                         };
                     });
                 onPropChanged('audioTracks');
