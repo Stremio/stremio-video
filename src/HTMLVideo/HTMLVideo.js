@@ -709,16 +709,7 @@ function HTMLVideo(options) {
                     onPropChanged('stream');
                     onPropChanged('loaded');
                     videoElement.autoplay = typeof commandArgs.autoplay === 'boolean' ? commandArgs.autoplay : true;
-                    var startTime = commandArgs.time !== null && isFinite(commandArgs.time) ? parseInt(commandArgs.time, 10) / 1000 : 0;
-                    videoElement.currentTime = startTime;
-                    if (startTime > 0) {
-                        // WebKit discards a currentTime set before the source is loaded
-                        videoElement.addEventListener('loadedmetadata', function() {
-                            if (stream === commandArgs.stream && videoElement.currentTime < startTime - 1) {
-                                videoElement.currentTime = startTime;
-                            }
-                        }, { once: true });
-                    }
+                    videoElement.currentTime = commandArgs.time !== null && isFinite(commandArgs.time) ? parseInt(commandArgs.time, 10) / 1000 : 0;
                     onPropChanged('paused');
                     onPropChanged('time');
                     onPropChanged('duration');
@@ -738,10 +729,16 @@ function HTMLVideo(options) {
                             }
 
                             if (contentType === 'application/vnd.apple.mpegurl' && Hls.isSupported()) {
-                                hls = new Hls(Object.assign({}, HLS_CONFIG, {
-                                    startPosition: startTime > 0 ? startTime : -1
-                                }));
+                                var startTime = videoElement.currentTime;
+                                hls = new Hls(Object.assign({}, HLS_CONFIG, { startPosition: startTime || -1 }));
                                 var activeHls = hls;
+                                if (startTime > 0) {
+                                    videoElement.addEventListener('loadedmetadata', function() {
+                                        if (hls === activeHls && videoElement.currentTime === 0) {
+                                            videoElement.currentTime = startTime;
+                                        }
+                                    }, { once: true });
+                                }
                                 hls.on(Hls.Events.LEVEL_UPDATED, function(_event, data) {
                                     if (hls !== activeHls) return;
                                     liveDetails = data.details;
