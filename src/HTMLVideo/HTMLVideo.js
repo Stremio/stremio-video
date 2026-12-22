@@ -730,8 +730,16 @@ function HTMLVideo(options) {
                             }
 
                             if (contentType === 'application/vnd.apple.mpegurl' && Hls.isSupported()) {
-                                hls = new Hls(HLS_CONFIG);
+                                var startTime = videoElement.currentTime;
+                                hls = new Hls(Object.assign({}, HLS_CONFIG, { startPosition: startTime || -1 }));
                                 var activeHls = hls;
+                                if (startTime > 0) {
+                                    videoElement.addEventListener('loadedmetadata', function() {
+                                        if (hls === activeHls && videoElement.currentTime === 0) {
+                                            videoElement.currentTime = startTime;
+                                        }
+                                    }, { once: true });
+                                }
                                 hls.on(Hls.Events.LEVEL_UPDATED, function(_event, data) {
                                     if (hls !== activeHls) return;
                                     liveDetails = data.details;
