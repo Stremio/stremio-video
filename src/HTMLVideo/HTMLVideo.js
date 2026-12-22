@@ -139,6 +139,8 @@ function HTMLVideo(options) {
     var stream = null;
     var subtitlesOffset = 0;
     var subtitlesOpacity = 1;
+    var confirmedAudioTrackId = null;
+    var pendingAudioTrackId = null;
     var observedProps = {
         stream: false,
         loaded: false,
@@ -158,6 +160,7 @@ function HTMLVideo(options) {
         subtitlesBold: false,
         audioTracks: false,
         selectedAudioTrackId: false,
+        pendingAudioTrackId: false,
         volume: false,
         muted: false,
         playbackSpeed: false,
@@ -367,6 +370,10 @@ function HTMLVideo(options) {
                     });
             }
             case 'selectedAudioTrackId': {
+                if (confirmedAudioTrackId !== null) {
+                    return confirmedAudioTrackId;
+                }
+
                 if (hls === null || hls.audioTrack === -1) {
                     return null;
                 }
@@ -382,6 +389,9 @@ function HTMLVideo(options) {
                 }
 
                 return 'EMBEDDED_' + String(allTracksIndex);
+            }
+            case 'pendingAudioTrackId': {
+                return pendingAudioTrackId;
             }
             case 'volume': {
                 if (destroyed || videoElement.volume === null || !isFinite(videoElement.volume)) {
@@ -479,6 +489,12 @@ function HTMLVideo(options) {
     }
     function onEnded() {
         events.emit('ended');
+    }
+    function confirmAudioTrack() {
+        confirmedAudioTrackId = pendingAudioTrackId;
+        pendingAudioTrackId = null;
+        onPropChanged('selectedAudioTrackId');
+        onPropChanged('pendingAudioTrackId');
     }
     function onPropChanged(propName) {
         if (observedProps[propName]) {
@@ -761,9 +777,36 @@ function HTMLVideo(options) {
                                         error: data
                                     }));
                                 });
+                                hls.on(Hls.Events.MANIFEST_PARSED, function(_event, data) {
+                                    [data.audioTracks, data.subtitleTracks].forEach(function(tracks) {
+                                        var names = {};
+                                        tracks.forEach(function(track) {
+                                            var name = track.name;
+                                            var lang = (track.lang || '').toLowerCase();
+                                            var key = track.groupId + '/' + name.toLowerCase();
+                                            for (var number = 2; names[key] && (!lang || names[key].includes('') || names[key].includes(lang)); number++) {
+                                                track.name = name + ' (' + number + ')';
+                                                key = track.groupId + '/' + track.name.toLowerCase();
+                                            }
+                                            names[key] = (names[key] || []).concat(lang);
+                                        });
+                                    });
+                                });
                                 hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, function() {
                                     onPropChanged('audioTracks');
                                     onPropChanged('selectedAudioTrackId');
+                                });
+                                hls.on(Hls.Events.AUDIO_TRACK_SWITCHING, function(_event, track) {
+                                    pendingAudioTrackId = 'EMBEDDED_' + String(hls.allAudioTracks.indexOf(hls.audioTracks[track.id]));
+                                    onPropChanged('pendingAudioTrackId');
+                                    if (!track.url) {
+                                        confirmAudioTrack();
+                                    }
+                                });
+                                hls.on(Hls.Events.FRAG_BUFFERED, function(_event, data) {
+                                    if (pendingAudioTrackId !== null && data.frag.type === 'audio' && data.frag.level === hls.audioTrack) {
+                                        confirmAudioTrack();
+                                    }
                                 });
                                 hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, function() {
                                     onPropChanged('audioTracks');
@@ -808,6 +851,8 @@ function HTMLVideo(options) {
                 setProp('pictureInPictureActive', false);
                 stream = null;
                 liveDetails = null;
+                confirmedAudioTrackId = null;
+                pendingAudioTrackId = null;
                 Array.from(videoElement.textTracks).forEach(function(track) {
                     track.oncuechange = null;
                 });
@@ -831,6 +876,7 @@ function HTMLVideo(options) {
                 onPropChanged('selectedSubtitlesTrackId');
                 onPropChanged('audioTracks');
                 onPropChanged('selectedAudioTrackId');
+                onPropChanged('pendingAudioTrackId');
                 onPropChanged('videoScale');
                 onPropChanged('fullscreen');
                 onPropChanged('pictureInPicturePossible');
@@ -934,7 +980,7 @@ HTMLVideo.canPlayStream = function(stream) {
 HTMLVideo.manifest = {
     name: 'HTMLVideo',
     external: false,
-    props: ['stream', 'loaded', 'paused', 'time', 'duration', 'live', 'buffering', 'buffered', 'audioTracks', 'selectedAudioTrackId', 'subtitlesTracks', 'selectedSubtitlesTrackId', 'subtitlesOffset', 'subtitlesSize', 'subtitlesTextColor', 'subtitlesBackgroundColor', 'subtitlesOutlineColor', 'subtitlesBold', 'subtitlesOpacity', 'volume', 'muted', 'playbackSpeed', 'videoScale', 'fullscreen', 'pictureInPicturePossible', 'pictureInPictureActive'],
+    props: ['stream', 'loaded', 'paused', 'time', 'duration', 'live', 'buffering', 'buffered', 'audioTracks', 'selectedAudioTrackId', 'pendingAudioTrackId', 'subtitlesTracks', 'selectedSubtitlesTrackId', 'subtitlesOffset', 'subtitlesSize', 'subtitlesTextColor', 'subtitlesBackgroundColor', 'subtitlesOutlineColor', 'subtitlesBold', 'subtitlesOpacity', 'volume', 'muted', 'playbackSpeed', 'videoScale', 'fullscreen', 'pictureInPicturePossible', 'pictureInPictureActive'],
     commands: ['load', 'unload', 'destroy'],
     events: ['propValue', 'propChanged', 'ended', 'error', 'subtitlesTrackLoaded', 'audioTrackLoaded']
 };
