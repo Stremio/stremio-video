@@ -62,7 +62,8 @@ function withStreamingServer(Video) {
                 return stream.channels <= options.maxAudioChannels &&
                     options.audioCodecs.indexOf(stream.codec) !== -1;
             } else if (stream.track === 'video') {
-                return options.videoCodecs.indexOf(stream.codec) !== -1;
+                return options.videoCodecs.indexOf(stream.codec) !== -1 &&
+                    (stream.codec !== 'hevc' || mediaCapabilities.canPlayHev1);
             }
 
             return true;
