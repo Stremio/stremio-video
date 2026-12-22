@@ -30,6 +30,8 @@ var FONT_MIME_TYPES = [
 ];
 
 function withStreamingServer(Video) {
+    var isHTMLVideo = Video.manifest.name.indexOf('HTMLVideo') === 0;
+
     function prepareSubtitleTrack(track, streamingServerURL) {
         return Object.assign({}, track, {
             fallbackUrl: track.url,
@@ -43,7 +45,7 @@ function withStreamingServer(Video) {
     function fetchStreamProbe(stream, options) {
         var queryParams = new URLSearchParams([['mediaURL', stream.url]]);
 
-        return fetch(url.resolve(options.streamingServerURL, '/hlsv2/probe?' + queryParams.toString()))
+        return fetch(url.resolve(options.streamingServerURL, '/hlsv2/probe?' + queryParams.toString()), { signal: options.signal })
             .then(function(resp) {
                 if (!resp.ok) {
                     throw new Error(resp.status + ' (' + resp.statusText + ')');
@@ -91,14 +93,17 @@ function withStreamingServer(Video) {
 
                 return fetchStreamProbe(stream, options)
                     .then(function(probe) {
-                        return { canPlay: canPlayProbe(probe, options), probe: probe };
+                        return { canPlay: canPlayProbe(probe, options), probe: probe, probeAttempted: true };
                     })
-                    .catch(function() {
+                    .catch(function(error) {
+                        if (options.signal && options.signal.aborted) {
+                            throw error;
+                        }
                         // This uses content-type header in HTMLVideo which is unreliable.
                         // Probe can also fail due to CORS.
                         return Promise.resolve(Video.canPlayStream(stream))
                             .then(function(canPlay) {
-                                return { canPlay: canPlay, probe: null };
+                                return { canPlay: canPlay, probe: null, probeAttempted: true };
                             });
                     });
             });
@@ -154,6 +159,8 @@ function withStreamingServer(Video) {
 
         var self = this;
         var loadArgs = null;
+        var pendingPlayback = null;
+        var probeController = null;
         var embeddedASSDiscovery = null;
         var loaded = false;
         var actionsQueue = [];
@@ -209,6 +216,10 @@ function withStreamingServer(Video) {
                 case 'videoParams': {
                     return videoParams;
                 }
+                case 'paused':
+                case 'time': {
+                    return pendingPlayback ? pendingPlayback[propName] : videoPropValue;
+                }
                 case 'playbackInfo': {
                     return playbackInfo;
                 }
@@ -226,6 +237,11 @@ function withStreamingServer(Video) {
                     observedProps[propName] = true;
                     return true;
                 }
+                case 'paused':
+                case 'time': {
+                    observedProps[propName] = true;
+                    return false;
+                }
                 default: {
                     return false;
                 }
@@ -238,9 +254,22 @@ function withStreamingServer(Video) {
                         command('unload');
                         video.dispatch({ type: 'command', commandName: 'unload' });
                         loadArgs = commandArgs;
+                        if (isHTMLVideo) {
+                            pendingPlayback = {
+                                paused: commandArgs.autoplay === false,
+                                time: commandArgs.time !== null && isFinite(commandArgs.time) ? parseInt(commandArgs.time, 10) : 0
+                            };
+                            onPropChanged('paused');
+                            onPropChanged('time');
+                        }
+                        probeController = typeof AbortController === 'function' ? new AbortController() : null;
+                        var signal = probeController ? probeController.signal : undefined;
                         onPropChanged('stream');
                         convertStream(commandArgs.streamingServerURL, commandArgs.stream, commandArgs.seriesInfo, commandArgs.streamingServerSettings)
                             .then(function(result) {
+                                if (commandArgs !== loadArgs) {
+                                    return null;
+                                }
                                 var mediaURL = result.url;
                                 var infoHash = result.infoHash;
                                 var fileIdx = result.fileIdx;
@@ -264,12 +293,16 @@ function withStreamingServer(Video) {
                                     formats: formats,
                                     videoCodecs: videoCodecs,
                                     audioCodecs: audioCodecs,
-                                    maxAudioChannels: maxAudioChannels
+                                    maxAudioChannels: maxAudioChannels,
+                                    signal: signal
                                 });
                                 return (commandArgs.forceTranscoding ? Promise.resolve({ canPlay: false, probe: null }) : getPlayability({ url: mediaURL }, canPlayStreamOptions))
                                     .catch(function(error) {
+                                        if (signal && signal.aborted) {
+                                            throw error;
+                                        }
                                         console.warn('Media probe error', error);
-                                        return { canPlay: false, probe: null };
+                                        return { canPlay: false, probe: null, probeAttempted: true };
                                     })
                                     .then(function(playability) {
                                         var subtitles = Array.isArray(commandArgs.stream.subtitles) ?
@@ -308,7 +341,7 @@ function withStreamingServer(Video) {
 
                                         queryParams.set('maxAudioChannels', maxAudioChannels);
 
-                                        var probePromise = playability.probe !== null ?
+                                        var probePromise = playability.probeAttempted ?
                                             Promise.resolve(playability.probe)
                                             :
                                             fetchStreamProbe({ url: mediaURL }, canPlayStreamOptions).catch(function() { return null; });
@@ -338,6 +371,8 @@ function withStreamingServer(Video) {
                                     return;
                                 }
 
+                                var playbackOptions = pendingPlayback ? { autoplay: !pendingPlayback.paused, time: pendingPlayback.time } : {};
+                                pendingPlayback = null;
                                 playbackInfo = {
                                     converted: result.stream.url !== result.mediaURL,
                                     container: result.probe ? result.probe.format.name : null,
@@ -347,7 +382,7 @@ function withStreamingServer(Video) {
                                 video.dispatch({
                                     type: 'command',
                                     commandName: 'load',
-                                    commandArgs: Object.assign({}, commandArgs, {
+                                    commandArgs: Object.assign({}, commandArgs, playbackOptions, {
                                         stream: result.stream
                                     })
                                 });
@@ -497,9 +532,12 @@ function withStreamingServer(Video) {
                     return true;
                 }
                 case 'unload': {
+                    if (probeController) probeController.abort();
+                    probeController = null;
                     if (embeddedASSDiscovery) embeddedASSDiscovery.abort();
                     embeddedASSDiscovery = null;
                     loadArgs = null;
+                    pendingPlayback = null;
                     loaded = false;
                     actionsQueue = [];
                     videoParams = null;
@@ -558,6 +596,20 @@ function withStreamingServer(Video) {
                     }
                     case 'command': {
                         if (command(action.commandName, action.commandArgs)) {
+                            return;
+                        }
+
+                        break;
+                    }
+                    case 'setProp': {
+                        if (pendingPlayback && action.propName === 'paused' && typeof action.propValue === 'boolean') {
+                            pendingPlayback.paused = action.propValue;
+                            onPropChanged('paused');
+                            return;
+                        }
+                        if (pendingPlayback && action.propName === 'time' && Number.isFinite(action.propValue) && action.propValue >= 0) {
+                            pendingPlayback.time = action.propValue;
+                            onPropChanged('time');
                             return;
                         }
 

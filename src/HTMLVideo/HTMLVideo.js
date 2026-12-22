@@ -6,6 +6,7 @@ var Color = require('color');
 var ERROR = require('../error');
 var getContentType = require('./getContentType');
 var HLS_CONFIG = require('./hlsConfig');
+var HLS_SEEK_RETRY_DELAYS = [400, 800, 1600, 2000];
 
 function HTMLVideo(options) {
     options = options || {};
@@ -64,11 +65,14 @@ function HTMLVideo(options) {
     };
     videoElement.onseeking = function() {
         onPropChanged('time');
+        onPropChanged('seeking');
         onPropChanged('buffering');
         onPropChanged('buffered');
     };
     videoElement.onseeked = function() {
+        hlsSeekRetryIndex = null;
         onPropChanged('time');
+        onPropChanged('seeking');
         onPropChanged('buffering');
         onPropChanged('buffered');
     };
@@ -85,12 +89,13 @@ function HTMLVideo(options) {
         onPropChanged('buffering');
         onPropChanged('buffered');
     };
-    videoElement.canplaythrough = function() {
+    videoElement.oncanplaythrough = function() {
         onPropChanged('buffering');
         onPropChanged('buffered');
     };
     videoElement.onloadedmetadata = function() {
         onPropChanged('loaded');
+        onPropChanged('paused');
         onPropChanged('pictureInPicturePossible');
     };
     videoElement.onloadeddata = function() {
@@ -133,10 +138,13 @@ function HTMLVideo(options) {
     videoElement.addEventListener('fullscreenchange', onFullscreenChanged);
 
     var hls = null;
+    var hlsSeekTimer = null;
+    var hlsSeekRetryIndex = null;
     var liveDetails = null;
     var events = new EventEmitter();
     var destroyed = false;
     var stream = null;
+    var sourcePending = false;
     var subtitlesOffset = 0;
     var subtitlesOpacity = 1;
     var confirmedAudioTrackId = null;
@@ -145,6 +153,7 @@ function HTMLVideo(options) {
         stream: false,
         loaded: false,
         paused: false,
+        seeking: false,
         time: false,
         duration: false,
         live: false,
@@ -170,6 +179,31 @@ function HTMLVideo(options) {
         pictureInPictureActive: false
     };
 
+    function scheduleHlsSeek(delay) {
+        var activeHls = hls;
+        clearTimeout(hlsSeekTimer);
+        hlsSeekTimer = setTimeout(function() {
+            hlsSeekTimer = null;
+            if (hls === activeHls) activeHls.startLoad(videoElement.currentTime);
+        }, delay);
+    }
+
+    function updateHlsSeek() {
+        if (hls === null || liveDetails === null || liveDetails.live) return;
+        var time = videoElement.currentTime;
+        var ranges = videoElement.buffered;
+        var buffered = Array.from({ length: ranges.length }).some(function(_range, index) {
+            return ranges.start(index) <= time && time < ranges.end(index);
+        });
+        hlsSeekRetryIndex = buffered ? null : 0;
+        if (hlsSeekTimer === null) {
+            if (buffered) return;
+            // The bundled HLS controller can keep downloading an obsolete fragment on backward seeks.
+            hls.stopLoad();
+        }
+        scheduleHlsSeek(buffered ? 0 : 90);
+    }
+
     function getProp(propName) {
         switch (propName) {
             case 'stream': {
@@ -187,7 +221,10 @@ function HTMLVideo(options) {
                     return null;
                 }
 
-                return !!videoElement.paused;
+                return sourcePending ? !videoElement.autoplay : !!videoElement.paused;
+            }
+            case 'seeking': {
+                return stream !== null && videoElement.seeking;
             }
             case 'time': {
                 if (stream === null || videoElement.currentTime === null || !isFinite(videoElement.currentTime)) {
@@ -511,7 +548,15 @@ function HTMLVideo(options) {
         switch (propName) {
             case 'paused': {
                 if (stream !== null) {
-                    propValue ? videoElement.pause() : videoElement.play();
+                    if (sourcePending) {
+                        videoElement.autoplay = !propValue;
+                    } else if (propValue) {
+                        videoElement.pause();
+                    } else {
+                        videoElement.play().catch(function() {
+                            onPropChanged('paused');
+                        });
+                    }
                     onPropChanged('paused');
                 }
 
@@ -519,8 +564,11 @@ function HTMLVideo(options) {
             }
             case 'time': {
                 if (stream !== null && propValue !== null && isFinite(propValue)) {
+                    var previousTime = videoElement.currentTime;
                     videoElement.currentTime = parseInt(propValue, 10) / 1000;
+                    if (videoElement.currentTime !== previousTime) updateHlsSeek();
                     onPropChanged('time');
+                    onPropChanged('seeking');
                 }
 
                 break;
@@ -723,11 +771,13 @@ function HTMLVideo(options) {
                 command('unload');
                 if (commandArgs && commandArgs.stream && typeof commandArgs.stream.url === 'string') {
                     stream = commandArgs.stream;
-                    onPropChanged('stream');
-                    onPropChanged('loaded');
+                    sourcePending = true;
                     videoElement.autoplay = typeof commandArgs.autoplay === 'boolean' ? commandArgs.autoplay : true;
                     videoElement.currentTime = commandArgs.time !== null && isFinite(commandArgs.time) ? parseInt(commandArgs.time, 10) / 1000 : 0;
+                    onPropChanged('stream');
+                    onPropChanged('loaded');
                     onPropChanged('paused');
+                    onPropChanged('seeking');
                     onPropChanged('time');
                     onPropChanged('duration');
                     onPropChanged('buffering');
@@ -745,6 +795,7 @@ function HTMLVideo(options) {
                                 return;
                             }
 
+                            sourcePending = false;
                             if (contentType === 'application/vnd.apple.mpegurl' && Hls.isSupported()) {
                                 var startTime = videoElement.currentTime;
                                 hls = new Hls(Object.assign({}, HLS_CONFIG, { startPosition: startTime || -1 }));
@@ -762,12 +813,23 @@ function HTMLVideo(options) {
                                     onPropChanged('live');
                                 });
                                 hls.on(Hls.Events.ERROR, function(_event, data) {
-                                    if (!data.fatal) {
+                                    if (!data.fatal || hls !== activeHls) {
                                         return;
                                     }
 
                                     var error = ERROR.UNKNOWN_ERROR;
                                     if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+                                        var status = data.response && data.response.code;
+                                        var transientFragmentError = data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT ||
+                                            (data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR && (status === 0 || status >= 500));
+                                        if (transientFragmentError) {
+                                            if (hlsSeekTimer !== null) return;
+                                            if (hlsSeekRetryIndex !== null && hlsSeekRetryIndex < HLS_SEEK_RETRY_DELAYS.length) {
+                                                scheduleHlsSeek(HLS_SEEK_RETRY_DELAYS[hlsSeekRetryIndex]);
+                                                hlsSeekRetryIndex++;
+                                                return;
+                                            }
+                                        }
                                         error = ERROR.HTML_VIDEO.MEDIA_ERR_NETWORK;
                                     } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
                                         error = ERROR.HTML_VIDEO.MEDIA_ERR_DECODE;
@@ -837,6 +899,7 @@ function HTMLVideo(options) {
                                 return;
                             }
 
+                            sourcePending = false;
                             videoElement.src = stream.url;
                         });
                 } else {
@@ -850,7 +913,11 @@ function HTMLVideo(options) {
             case 'unload': {
                 setProp('pictureInPictureActive', false);
                 stream = null;
+                sourcePending = false;
                 liveDetails = null;
+                clearTimeout(hlsSeekTimer);
+                hlsSeekTimer = null;
+                hlsSeekRetryIndex = null;
                 confirmedAudioTrackId = null;
                 pendingAudioTrackId = null;
                 Array.from(videoElement.textTracks).forEach(function(track) {
@@ -867,6 +934,7 @@ function HTMLVideo(options) {
                 onPropChanged('stream');
                 onPropChanged('loaded');
                 onPropChanged('paused');
+                onPropChanged('seeking');
                 onPropChanged('time');
                 onPropChanged('duration');
                 onPropChanged('live');
@@ -910,7 +978,7 @@ function HTMLVideo(options) {
                 videoElement.onstalled = null;
                 videoElement.onplaying = null;
                 videoElement.oncanplay = null;
-                videoElement.canplaythrough = null;
+                videoElement.oncanplaythrough = null;
                 videoElement.onloadeddata = null;
                 videoElement.onresize = null;
                 videoElement.onenterpictureinpicture = null;
@@ -980,7 +1048,7 @@ HTMLVideo.canPlayStream = function(stream) {
 HTMLVideo.manifest = {
     name: 'HTMLVideo',
     external: false,
-    props: ['stream', 'loaded', 'paused', 'time', 'duration', 'live', 'buffering', 'buffered', 'audioTracks', 'selectedAudioTrackId', 'pendingAudioTrackId', 'subtitlesTracks', 'selectedSubtitlesTrackId', 'subtitlesOffset', 'subtitlesSize', 'subtitlesTextColor', 'subtitlesBackgroundColor', 'subtitlesOutlineColor', 'subtitlesBold', 'subtitlesOpacity', 'volume', 'muted', 'playbackSpeed', 'videoScale', 'fullscreen', 'pictureInPicturePossible', 'pictureInPictureActive'],
+    props: ['stream', 'loaded', 'paused', 'seeking', 'time', 'duration', 'live', 'buffering', 'buffered', 'audioTracks', 'selectedAudioTrackId', 'pendingAudioTrackId', 'subtitlesTracks', 'selectedSubtitlesTrackId', 'subtitlesOffset', 'subtitlesSize', 'subtitlesTextColor', 'subtitlesBackgroundColor', 'subtitlesOutlineColor', 'subtitlesBold', 'subtitlesOpacity', 'volume', 'muted', 'playbackSpeed', 'videoScale', 'fullscreen', 'pictureInPicturePossible', 'pictureInPictureActive'],
     commands: ['load', 'unload', 'destroy'],
     events: ['propValue', 'propChanged', 'ended', 'error', 'subtitlesTrackLoaded', 'audioTrackLoaded']
 };
