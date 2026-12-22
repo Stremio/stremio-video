@@ -37,26 +37,14 @@ function YouTubeIFrameVideo(options) {
         selectedSubtitlesTrackId: false
     };
 
-    function onIFrameLoad() {
-        if (destroyed) {
-            return;
-        }
-
-        ready = true;
-        if (pendingLoadArgs !== null) {
-            command('load', pendingLoadArgs);
-            pendingLoadArgs = null;
-        }
-    }
-
     function onIFrameError(e) {
         console.error('Failed to load iFrame:', e);
     }
 
     var iFrameElement = document.createElement('iframe');
     iFrameElement.src = 'https://yt.strem.io';
+    iFrameElement.allow = 'autoplay';
     iFrameElement.style = 'height: 100%; width: 100%; border: none;';
-    iFrameElement.onload = onIFrameLoad;
     iFrameElement.onerror = onIFrameError;
     containerElement.appendChild(iFrameElement);
 
@@ -179,14 +167,16 @@ function YouTubeIFrameVideo(options) {
         }
     }
 
-    window.addEventListener('message', (event) => {
+    function onIFrameMessage(event) {
         try {
             var message = JSON.parse(event.data);
             onMessage(message);
         } catch (e) {
             console.error('Failed to parse message', e);
         }
-    });
+    }
+
+    window.addEventListener('message', onIFrameMessage);
 
     function onError(error) {
         events.emit('error', error);
@@ -343,6 +333,7 @@ function YouTubeIFrameVideo(options) {
             case 'destroy': {
                 command('unload');
                 destroyed = true;
+                window.removeEventListener('message', onIFrameMessage);
                 events.removeAllListeners();
                 sendAction('destroy');
                 containerElement.removeChild(iFrameElement);
