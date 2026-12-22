@@ -5,43 +5,7 @@ var ERROR = require('../error');
 var getTracksData = require('../tracksData');
 var getContentType = require('../HTMLVideo/getContentType');
 
-var HLS_SOURCE_TYPE = 'application/vnd.apple.mpegurl';
-var HLS_CONTENT_TYPES = [HLS_SOURCE_TYPE, 'application/x-mpegurl', 'audio/mpegurl', 'audio/x-mpegurl'];
-
-// Cold live manifests can take several seconds before their first response.
-var SOURCE_TYPE_TIMEOUT = 20000;
-
-function isHlsContentType(contentType) {
-    return contentType !== null &&
-        HLS_CONTENT_TYPES.indexOf(contentType.split(';', 1)[0].trim().toLowerCase()) !== -1;
-}
-
-// webOS only treats a URL as HLS from its path suffix or an explicit source type,
-// so extensionless HTTP(S) URLs need their content type before playback starts.
-// Torrent and streaming server URLs are skipped, except for its header proxy.
-function needsSourceType(stream, streamingServerURL) {
-    if (stream.infoHash) {
-        return false;
-    }
-
-    try {
-        var streamURL = new URL(stream.url);
-
-        if (streamURL.protocol !== 'http:' && streamURL.protocol !== 'https:') {
-            return false;
-        }
-
-        if (streamURL.pathname.lastIndexOf('.') > streamURL.pathname.lastIndexOf('/')) {
-            return false;
-        }
-
-        return typeof streamingServerURL !== 'string' ||
-            new URL(streamingServerURL).origin !== streamURL.origin ||
-            streamURL.pathname.indexOf('/proxy/') === 0;
-    } catch (_error) {
-        return false;
-    }
-}
+var CONTENT_TYPE_TIMEOUT = 5000;
 
 function luna(params, call, fail, method) {
     if (call) params.onSuccess = call || function() {};
@@ -204,10 +168,6 @@ function WebOsVideo(options) {
     var previousMediaId = null;
 
     var sourceStartupPending = false;
-
-    var sourceTypeRequest = null;
-
-    var sourceElement = null;
 
     var currentSubTrack = false;
 
@@ -404,7 +364,6 @@ function WebOsVideo(options) {
     var lastPlaybackSpeed = 1;
 
     var events = new EventEmitter();
-    var destroying = false;
     var destroyed = false;
     var stream = null;
     var startTime = null;
@@ -692,75 +651,25 @@ function WebOsVideo(options) {
             error: videoElement.error
         }));
     }
-
-    function onSourceError() {
-        if (destroyed) {
+    function attachSource(activeStream, contentType) {
+        if (stream !== activeStream) {
             return;
         }
-
-        onError(Object.assign({}, ERROR.HTML_VIDEO.MEDIA_ERR_SRC_NOT_SUPPORTED, {
-            critical: true,
-            error: videoElement.error
-        }));
-    }
-
-    function attachSource(type) {
-        if (type === null) {
-            videoElement.src = stream.url;
-        } else {
-            // Source element errors do not reach the video element.
-            sourceElement = document.createElement('source');
-            sourceElement.onerror = onSourceError;
-            sourceElement.type = type;
+        if (/mpegurl/i.test(contentType)) {
+            var sourceElement = document.createElement('source');
+            sourceElement.onerror = function() {
+                if (stream === activeStream) {
+                    onError(Object.assign({}, ERROR.HTML_VIDEO.MEDIA_ERR_SRC_NOT_SUPPORTED, { critical: true }));
+                }
+            };
+            sourceElement.type = 'application/vnd.apple.mpegurl';
             sourceElement.src = stream.url;
             videoElement.appendChild(sourceElement);
+        } else {
+            videoElement.src = stream.url;
         }
-
         waitForMediaId();
     }
-
-    function cancelSourceTypeRequest() {
-        if (sourceTypeRequest === null) {
-            return;
-        }
-
-        clearTimeout(sourceTypeRequest.timer);
-
-        if (sourceTypeRequest.controller !== null) {
-            sourceTypeRequest.controller.abort();
-        }
-
-        sourceTypeRequest = null;
-    }
-
-    function resolveSourceType(activeStream) {
-        var request = {
-            controller: typeof AbortController === 'undefined' ? null : new AbortController(),
-            timer: null
-        };
-
-        var settle = function(contentType) {
-            if (sourceTypeRequest !== request) {
-                return;
-            }
-
-            clearTimeout(request.timer);
-            sourceTypeRequest = null;
-            attachSource(isHlsContentType(contentType) ? HLS_SOURCE_TYPE : null);
-        };
-
-        sourceTypeRequest = request;
-        request.timer = setTimeout(function() {
-            cancelSourceTypeRequest();
-            attachSource(null);
-        }, SOURCE_TYPE_TIMEOUT);
-        new Promise(function(resolve) {
-            resolve(getContentType(activeStream, request.controller !== null ? request.controller.signal : undefined));
-        }).then(settle, function() {
-            settle(null);
-        });
-    }
-
     function onError(error) {
         events.emit('error', error);
         if (error.critical) {
@@ -1118,19 +1027,14 @@ function WebOsVideo(options) {
                 if (commandArgs && commandArgs.stream && typeof commandArgs.stream.url === 'string') {
                     if (stream !== null) {
                         command('unload');
-
-                        if (stream !== null || destroyed) {
-                            return;
-                        }
                     }
-
                     previousMediaId = getUsableMediaId();
                     sourceStartupPending = true;
                     stream = commandArgs.stream;
                     startTime = commandArgs.time;
 
-                    videoElement.autoplay = commandArgs.autoplay !== false;
                     onPropChanged('stream');
+                    videoElement.autoplay = typeof commandArgs.autoplay === 'boolean' ? commandArgs.autoplay : true;
 
                     onPropChanged('loaded');
                     onPropChanged('paused');
@@ -1143,15 +1047,15 @@ function WebOsVideo(options) {
                     onPropChanged('audioTracks');
                     onPropChanged('selectedAudioTrackId');
 
-                    // A synchronous property listener can load a different stream or unload this one.
-                    if (stream !== commandArgs.stream) {
-                        return;
-                    }
-
-                    if (needsSourceType(stream, commandArgs.streamingServerURL)) {
-                        resolveSourceType(stream);
+                    var path = commandArgs.stream.url.split(/[?#]/)[0];
+                    var isServerMedia = path.indexOf(commandArgs.streamingServerURL) === 0 && path.indexOf('/proxy/') === -1;
+                    if (/\/[^/.]*$/.test(path) && !isServerMedia) {
+                        new Promise(function(resolve, reject) {
+                            setTimeout(resolve, CONTENT_TYPE_TIMEOUT);
+                            getContentType(commandArgs.stream).then(resolve, reject);
+                        }).catch(function() {}).then(attachSource.bind(null, commandArgs.stream));
                     } else {
-                        attachSource(null);
+                        attachSource(commandArgs.stream, null);
                     }
                 } else {
                     onError(Object.assign({}, ERROR.UNSUPPORTED_STREAM, {
@@ -1176,14 +1080,7 @@ function WebOsVideo(options) {
                 Array.from(videoElement.textTracks).forEach(function(track) {
                     track.oncuechange = null;
                 });
-                cancelSourceTypeRequest();
-
-                if (sourceElement !== null) {
-                    sourceElement.onerror = null;
-                    videoElement.removeChild(sourceElement);
-                    sourceElement = null;
-                }
-
+                videoElement.textContent = '';
                 videoElement.removeAttribute('src');
                 videoElement.load();
                 // not sure about this:
@@ -1208,7 +1105,6 @@ function WebOsVideo(options) {
                 break;
             }
             case 'destroy': {
-                destroying = true;
                 command('unload');
                 destroyed = true;
                 onPropChanged('subtitlesOffset');
@@ -1258,11 +1154,6 @@ function WebOsVideo(options) {
     this.dispatch = function(action) {
         if (destroyed) {
             throw new Error('Video is destroyed');
-        }
-
-        // Unload notifications must not start another stream during teardown.
-        if (destroying) {
-            return;
         }
 
         if (action) {

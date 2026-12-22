@@ -1,4 +1,4 @@
-function getContentType(stream, signal) {
+function getContentType(stream) {
     if (!stream || typeof stream.url !== 'string') {
         return Promise.reject(new Error('Invalid stream parameter!'));
     }
@@ -7,7 +7,7 @@ function getContentType(stream, signal) {
         return Promise.resolve(stream.behaviorHints.proxyHeaders.response['content-type']);
     }
 
-    return fetch(stream.url, { method: 'HEAD', signal: signal })
+    return fetch(stream.url, { method: 'HEAD' })
         .then(function(resp) {
             if (resp.ok) {
                 return resp.headers.get('content-type');
