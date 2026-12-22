@@ -773,10 +773,13 @@ function HTMLVideo(options) {
                                         var names = {};
                                         tracks.forEach(function(track) {
                                             var name = track.name;
-                                            for (var number = 2; names[track.groupId + '/' + track.name.toLowerCase()]; number++) {
+                                            var lang = (track.lang || '').toLowerCase();
+                                            var key = track.groupId + '/' + name.toLowerCase();
+                                            for (var number = 2; names[key] && (!lang || names[key].includes('') || names[key].includes(lang)); number++) {
                                                 track.name = name + ' (' + number + ')';
+                                                key = track.groupId + '/' + track.name.toLowerCase();
                                             }
-                                            names[track.groupId + '/' + track.name.toLowerCase()] = true;
+                                            names[key] = (names[key] || []).concat(lang);
                                         });
                                     });
                                 });
