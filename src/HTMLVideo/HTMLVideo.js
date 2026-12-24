@@ -7,16 +7,10 @@ var ERROR = require('../error');
 var getContentType = require('./getContentType');
 var HLS_CONFIG = require('./hlsConfig');
 
-function isHlsStream(stream, container) {
+function isProbedFile(container) {
     // ffprobe reports comma-separated aliases, e.g. "mov,mp4,m4a,3gp,3g2,mj2".
     var formats = typeof container === 'string' ? container.split(',') : [];
-    if (formats.includes('mp4') || formats.includes('matroska') || formats.includes('webm')) {
-        return Promise.resolve(false);
-    }
-
-    return getContentType(stream).then(function(contentType) {
-        return contentType === 'application/vnd.apple.mpegurl';
-    });
+    return formats.includes('mp4') || formats.includes('matroska') || formats.includes('webm');
 }
 
 function HTMLVideo(options) {
@@ -102,6 +96,7 @@ function HTMLVideo(options) {
         onPropChanged('buffered');
     };
     videoElement.onloadedmetadata = function() {
+        checkForHls = null;
         onPropChanged('loaded');
         onPropChanged('pictureInPicturePossible');
     };
@@ -145,6 +140,7 @@ function HTMLVideo(options) {
     videoElement.addEventListener('fullscreenchange', onFullscreenChanged);
 
     var hls = null;
+    var checkForHls = null;
     var liveDetails = null;
     var events = new EventEmitter();
     var destroyed = false;
@@ -481,6 +477,12 @@ function HTMLVideo(options) {
                 break;
             }
             case 4: {
+                // A cached file probe can outlive a URL's switch to HLS.
+                if (checkForHls && Hls.isSupported()) {
+                    checkForHls();
+                    checkForHls = null;
+                    return;
+                }
                 error = ERROR.HTML_VIDEO.MEDIA_ERR_SRC_NOT_SUPPORTED;
                 break;
             }
@@ -751,13 +753,25 @@ function HTMLVideo(options) {
                     onPropChanged('fullscreen');
                     onPropChanged('pictureInPicturePossible');
                     onPropChanged('pictureInPictureActive');
-                    isHlsStream(stream, commandArgs.probedContainer)
-                        .then(function(isHls) {
+
+                    var loadNative = function() {
+                        if (stream !== commandArgs.stream) {
+                            return;
+                        }
+
+                        if (videoElement.error) {
+                            onVideoError();
+                        } else {
+                            videoElement.src = stream.url;
+                        }
+                    };
+                    var loadByContentType = function() {
+                        getContentType(stream).then(function(contentType) {
                             if (stream !== commandArgs.stream) {
                                 return;
                             }
 
-                            if (isHls && Hls.isSupported()) {
+                            if (contentType === 'application/vnd.apple.mpegurl' && Hls.isSupported()) {
                                 var startTime = videoElement.currentTime;
                                 hls = new Hls(Object.assign({}, HLS_CONFIG, { startPosition: startTime || -1 }));
                                 var activeHls = hls;
@@ -841,16 +855,17 @@ function HTMLVideo(options) {
                                 hls.loadSource(stream.url);
                                 hls.attachMedia(videoElement);
                             } else {
-                                videoElement.src = stream.url;
+                                loadNative();
                             }
-                        })
-                        .catch(function() {
-                            if (stream !== commandArgs.stream) {
-                                return;
-                            }
+                        }).catch(loadNative);
+                    };
 
-                            videoElement.src = stream.url;
-                        });
+                    if (isProbedFile(commandArgs.probedContainer)) {
+                        checkForHls = loadByContentType;
+                        Promise.resolve().then(loadNative);
+                    } else {
+                        loadByContentType();
+                    }
                 } else {
                     onError(Object.assign({}, ERROR.UNSUPPORTED_STREAM, {
                         critical: true,
@@ -861,6 +876,7 @@ function HTMLVideo(options) {
             }
             case 'unload': {
                 setProp('pictureInPictureActive', false);
+                checkForHls = null;
                 stream = null;
                 liveDetails = null;
                 confirmedAudioTrackId = null;
