@@ -3,6 +3,9 @@ var cloneDeep = require('lodash.clonedeep');
 var deepFreeze = require('deep-freeze');
 var ERROR = require('../error');
 var getTracksData = require('../tracksData');
+var getContentType = require('../HTMLVideo/getContentType');
+
+var CONTENT_TYPE_TIMEOUT = 5000;
 
 function luna(params, call, fail, method) {
     if (call) params.onSuccess = call || function() {};
@@ -648,6 +651,25 @@ function WebOsVideo(options) {
             error: videoElement.error
         }));
     }
+    function attachSource(activeStream, contentType) {
+        if (stream !== activeStream) {
+            return;
+        }
+        if (/mpegurl/i.test(contentType)) {
+            var sourceElement = document.createElement('source');
+            sourceElement.onerror = function() {
+                if (stream === activeStream) {
+                    onError(Object.assign({}, ERROR.HTML_VIDEO.MEDIA_ERR_SRC_NOT_SUPPORTED, { critical: true }));
+                }
+            };
+            sourceElement.type = 'application/vnd.apple.mpegurl';
+            sourceElement.src = stream.url;
+            videoElement.appendChild(sourceElement);
+        } else {
+            videoElement.src = stream.url;
+        }
+        waitForMediaId();
+    }
     function onError(error) {
         events.emit('error', error);
         if (error.critical) {
@@ -1025,8 +1047,16 @@ function WebOsVideo(options) {
                     onPropChanged('audioTracks');
                     onPropChanged('selectedAudioTrackId');
 
-                    videoElement.src = stream.url;
-                    waitForMediaId();
+                    var path = commandArgs.stream.url.split(/[?#]/)[0];
+                    var isServerMedia = path.indexOf(commandArgs.streamingServerURL) === 0 && path.indexOf('/proxy/') === -1;
+                    if (/\/[^/.]*$/.test(path) && !isServerMedia) {
+                        new Promise(function(resolve, reject) {
+                            setTimeout(resolve, CONTENT_TYPE_TIMEOUT);
+                            getContentType(commandArgs.stream).then(resolve, reject);
+                        }).catch(function() {}).then(attachSource.bind(null, commandArgs.stream));
+                    } else {
+                        attachSource(commandArgs.stream, null);
+                    }
                 } else {
                     onError(Object.assign({}, ERROR.UNSUPPORTED_STREAM, {
                         critical: true,
@@ -1050,6 +1080,7 @@ function WebOsVideo(options) {
                 Array.from(videoElement.textTracks).forEach(function(track) {
                     track.oncuechange = null;
                 });
+                videoElement.textContent = '';
                 videoElement.removeAttribute('src');
                 videoElement.load();
                 // not sure about this:
