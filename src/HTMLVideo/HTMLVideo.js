@@ -7,6 +7,18 @@ var ERROR = require('../error');
 var getContentType = require('./getContentType');
 var HLS_CONFIG = require('./hlsConfig');
 
+function isHlsStream(stream, container) {
+    // ffprobe reports comma-separated aliases, e.g. "mov,mp4,m4a,3gp,3g2,mj2".
+    var formats = typeof container === 'string' ? container.split(',') : [];
+    if (formats.includes('mp4') || formats.includes('matroska') || formats.includes('webm')) {
+        return Promise.resolve(false);
+    }
+
+    return getContentType(stream).then(function(contentType) {
+        return contentType === 'application/vnd.apple.mpegurl';
+    });
+}
+
 function HTMLVideo(options) {
     options = options || {};
 
@@ -739,13 +751,13 @@ function HTMLVideo(options) {
                     onPropChanged('fullscreen');
                     onPropChanged('pictureInPicturePossible');
                     onPropChanged('pictureInPictureActive');
-                    getContentType(stream)
-                        .then(function(contentType) {
+                    isHlsStream(stream, commandArgs.probedContainer)
+                        .then(function(isHls) {
                             if (stream !== commandArgs.stream) {
                                 return;
                             }
 
-                            if (contentType === 'application/vnd.apple.mpegurl' && Hls.isSupported()) {
+                            if (isHls && Hls.isSupported()) {
                                 var startTime = videoElement.currentTime;
                                 hls = new Hls(Object.assign({}, HLS_CONFIG, { startPosition: startTime || -1 }));
                                 var activeHls = hls;

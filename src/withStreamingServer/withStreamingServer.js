@@ -343,12 +343,14 @@ function withStreamingServer(Video) {
                                     container: result.probe ? result.probe.format.name : null,
                                     tracks: result.probe ? result.probe.streams.filter(function(stream) { return ['video', 'audio'].includes(stream.track); }) : []
                                 };
+                                var probedContainer = playbackInfo.converted ? null : playbackInfo.container;
                                 onPropChanged('playbackInfo');
                                 video.dispatch({
                                     type: 'command',
                                     commandName: 'load',
                                     commandArgs: Object.assign({}, commandArgs, {
-                                        stream: result.stream
+                                        stream: result.stream,
+                                        probedContainer: probedContainer
                                     })
                                 });
                                 loaded = true;
