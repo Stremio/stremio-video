@@ -1403,22 +1403,27 @@ function withHTMLSubtitles(Video) {
                 }
                 case 'addExtraSubtitlesTracks': {
                     if (commandArgs && Array.isArray(commandArgs.tracks)) {
+                        var seenIds = new Set();
+                        var seenUrls = new Set();
                         tracks = tracks
                             .concat(commandArgs.tracks.map(function(track) {
                                 return Object.assign({}, track, {
                                     ass: subtitleTypes.isASSSubtitleTrack(track),
                                 });
                             }))
-                            .filter(function(track, index, tracks) {
-                                return track &&
+                            .filter(function(track) {
+                                var originalUrl = getOriginalUrl(track);
+                                var duplicate = seenIds.has(track.id) || (typeof track.url === 'string' && seenUrls.has(originalUrl));
+                                // Even a filtered track can be the first match for a later ID or URL.
+                                seenIds.add(track.id);
+                                seenUrls.add(originalUrl);
+
+                                return !duplicate &&
                                     typeof track.id === 'string' &&
                                     typeof track.lang === 'string' &&
                                     typeof track.label === 'string' &&
                                     typeof track.origin === 'string' &&
-                                    !track.embedded &&
-                                    index === tracks.findIndex(function(t) {
-                                        return t.id === track.id || (typeof track.url === 'string' && getOriginalUrl(t) === getOriginalUrl(track));
-                                    });
+                                    !track.embedded;
                             });
                         onPropChanged('extraSubtitlesTracks');
                         if (assSubtitlesStylingEnabled && tracks.some(function(track) { return track.ass; })) {
