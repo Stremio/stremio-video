@@ -234,6 +234,7 @@ function withHTMLSubtitles(Video) {
         var videoSubtitleTracks = [];
         var videoSelectedSubtitlesTrackId = null;
         var selectedEmbeddedASSTrackId = null;
+        var fallbackEmbeddedASSTrackId = null;
         var embeddedASSWindow = null;
         var embeddedSubtitlesOpacity = 1;
         var nativeAssSubtitlesSupported = options.shellTransport &&
@@ -413,10 +414,12 @@ function withHTMLSubtitles(Video) {
                 case 'subtitlesTracks': {
                     videoSubtitleTracks = Array.isArray(propValue) ? propValue : [];
                     updateNativeASSTrack(propValue);
+                    loadSelectedHlsASS();
                     break;
                 }
                 case 'selectedSubtitlesTrackId': {
                     videoSelectedSubtitlesTrackId = propValue;
+                    loadSelectedHlsASS();
                     break;
                 }
                 case 'paused': {
@@ -553,6 +556,20 @@ function withHTMLSubtitles(Video) {
             return embeddedASSSources.find(function(source) {
                 return String(source.id) === subtitleId;
             }) || null;
+        }
+        function loadSelectedHlsASS() {
+            if (!assSubtitlesStylingEnabled || videoSelectedSubtitlesTrackId === null ||
+                selectedEmbeddedASSTrackId !== null || selectedTrackId !== null ||
+                videoSelectedSubtitlesTrackId === fallbackEmbeddedASSTrackId) {
+                return;
+            }
+
+            var track = videoSubtitleTracks.find(function(track) {
+                return track.id === videoSelectedSubtitlesTrackId;
+            });
+            if (getEmbeddedSubtitleId(track) !== null && getEmbeddedASSSource(track) !== null) {
+                setProp('selectedSubtitlesTrackId', track.id);
+            }
         }
         function canLoadEmbeddedASS(track, source) {
             return source !== null && (assSubtitlesStylingEnabled || (source.windowed === true && track.id === source.trackId));
@@ -716,6 +733,7 @@ function withHTMLSubtitles(Video) {
             }
 
             var trackId = selectedEmbeddedASSTrackId;
+            fallbackEmbeddedASSTrackId = trackId;
             reportSubtitleError(error, getPublicSubtitleTrack(track));
             clearEmbeddedASS();
             video.dispatch({
@@ -1149,6 +1167,7 @@ function withHTMLSubtitles(Video) {
                     return true;
                 }
                 case 'selectedSubtitlesTrackId': {
+                    fallbackEmbeddedASSTrackId = null;
                     var selectedVideoTrack = videoSubtitleTracks.find(function(track) {
                         return track.id === propValue;
                     }) || getProp('subtitlesTracks', videoSubtitleTracks).find(function(track) {
@@ -1168,11 +1187,13 @@ function withHTMLSubtitles(Video) {
                         var embeddedRequestId = ++selectionRequestId;
                         clearEmbeddedASS();
                         selectedEmbeddedASSTrackId = propValue;
-                        video.dispatch({
-                            type: 'setProp',
-                            propName: 'selectedSubtitlesTrackId',
-                            propValue: embeddedASSSource.trackId ? null : propValue,
-                        });
+                        if (embeddedASSSource.trackId || videoSelectedSubtitlesTrackId !== propValue) {
+                            video.dispatch({
+                                type: 'setProp',
+                                propName: 'selectedSubtitlesTrackId',
+                                propValue: embeddedASSSource.trackId ? null : propValue,
+                            });
+                        }
                         loadEmbeddedASS(selectedVideoTrack, embeddedASSSource, embeddedRequestId);
                         return true;
                     }
@@ -1498,6 +1519,7 @@ function withHTMLSubtitles(Video) {
                     embeddedASSSources = [];
                     videoSubtitleTracks = [];
                     videoSelectedSubtitlesTrackId = null;
+                    fallbackEmbeddedASSTrackId = null;
                     selectedEmbeddedASSTrackId = null;
                     embeddedSubtitlesOpacity = 1;
                     delay = null;
