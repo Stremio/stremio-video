@@ -558,7 +558,6 @@ function withHTMLSubtitles(Video) {
             }) || null;
         }
         function loadSelectedHlsASS() {
-            // HLS can report its selection before the playlist metadata is available.
             if (!assSubtitlesStylingEnabled || videoSelectedSubtitlesTrackId === null ||
                 selectedEmbeddedASSTrackId !== null || selectedTrackId !== null ||
                 videoSelectedSubtitlesTrackId === fallbackEmbeddedASSTrackId) {
@@ -734,7 +733,6 @@ function withHTMLSubtitles(Video) {
             }
 
             var trackId = selectedEmbeddedASSTrackId;
-            // Do not retry ASS when HLS confirms the WebVTT fallback.
             fallbackEmbeddedASSTrackId = trackId;
             reportSubtitleError(error, getPublicSubtitleTrack(track));
             clearEmbeddedASS();
